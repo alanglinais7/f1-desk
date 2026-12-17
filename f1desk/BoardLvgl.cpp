@@ -1,3 +1,18 @@
+/* ============================================================================
+ *  BoardLvgl - Waveshare ESP32-S3-Touch-LCD-7: RGB display (ST7262, 800x480),
+ *  GT911 touch, CH422G expander (backlight on/off, touch reset) and the LVGL task.
+ *
+ *  The pins, timings and bounce buffer come from the display library's board
+ *  profile (BOARD_WAVESHARE_ESP32_S3_TOUCH_LCD_7, selected in
+ *  esp_panel_board_supported_conf.h).
+ *
+ *  LVGL renders in DIRECT mode straight into the panel's frame buffer in PSRAM:
+ *  only the areas that changed are redrawn (the S3 can't afford the original
+ *  full-screen redraws), nothing is copied, and no internal RAM is used for
+ *  drawing. Internal RAM is kept for WiFi and TLS, which in this core can only
+ *  allocate there. If no frame buffer is available it falls back to PARTIAL
+ *  mode with two small buffers.
+ * ========================================================================== */
 #include "BoardLvgl.h"
 
 #include <Arduino.h>
@@ -8,99 +23,82 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "AppConfig.h"
-#include "Audio.h"
 #include "Ui.h"
 
+using namespace esp_panel::board;
 using namespace esp_panel::drivers;
 
-static LCD                *g_lcd       = nullptr;
-static TouchGT911         *g_touch     = nullptr;
-static BusI2C             *g_touchBus  = nullptr;
-static BacklightPWM_LEDC  *g_backlight = nullptr;
-static SemaphoreHandle_t   g_lvglMutex = nullptr;
-static TaskHandle_t        g_lvglTask  = nullptr;
+static Board             *g_board     = nullptr;
+static LCD               *g_lcd       = nullptr;
+static Touch             *g_touch     = nullptr;
+static Backlight         *g_backlight = nullptr;
+static SemaphoreHandle_t  g_lvglMutex = nullptr;
+static TaskHandle_t       g_lvglTask  = nullptr;
 static bool     g_lvglReady = false;
-static bool     g_useDisplayFrameBuffers = false;
-static uint8_t  g_nextFrameBufferIndex = 0;
-static void    *g_drawBuf1 = nullptr;
-static void    *g_drawBuf2 = nullptr;
 static char     g_touchStatus[72] = "Touch: NO";
 static uint32_t g_lastActivityMs = 0;
 static bool     g_screenOn = true;
-/* adjustable from the web page (sport_p4) */
+/* the backlight is on/off only on this board: "brightness" is kept for the
+ * settings page and the API, but any value above 0 means on */
 static volatile uint8_t  g_luminosita = 100;
 static volatile uint32_t g_timeoutMs  = SCREEN_TIMEOUT_MS;
 
+static constexpr uint32_t DRAW_BUF_LINES = 20;     /* 800 x 20 x 2 bytes = 32 KB each */
+
 static uint32_t lvTickMillis() { return millis(); }
 
-/* The panel is mounted upside down: we rotate the whole frame before sending it
- * to the controller. It is a reversed linear copy, cheap, and it does not need
- * LVGL software rotation (which would also transform the touch). */
-static void rotateFullFrame180(const uint8_t *src, uint8_t *dst)
+static void backlightOn(bool on)
 {
-    const uint16_t *src16 = reinterpret_cast<const uint16_t *>(src);
-    uint16_t *dst16 = reinterpret_cast<uint16_t *>(dst);
-    const size_t pixelCount = (size_t)SCREEN_WIDTH * SCREEN_HEIGHT;
-    for (size_t i = 0; i < pixelCount; ++i) {
-        dst16[pixelCount - 1 - i] = src16[i];
-    }
+    if (g_backlight == nullptr) return;
+    if (on) g_backlight->on();
+    else    g_backlight->off();
 }
 
 static void setScreenOn(bool on)
 {
     if (g_screenOn == on) return;
     g_screenOn = on;
-    if (g_backlight != nullptr) g_backlight->setBrightness(on ? g_luminosita : 0);
-    if (g_lcd != nullptr && g_lcd->getBasicAttributes().basic_bus_spec.isFunctionValid(
-            LCD::BasicBusSpecification::FUNC_DISPLAY_ON_OFF)) {
-        g_lcd->setDisplayOnOff(on);
+    backlightOn(on);
+}
+
+static bool g_direct = false;
+
+/* diagnostics: redraw counts and the bounding box of redrawn areas,
+ * printed every 2 s while anything is being redrawn */
+#define FLUSH_DEBUG 0
+#if FLUSH_DEBUG
+static uint32_t g_dbgN = 0, g_dbgT0 = 0;
+static lv_area_t g_dbgBox = {0, 0, -1, -1};
+static void flushDebug(const lv_area_t *a)
+{
+    if (g_dbgN == 0) g_dbgBox = *a;
+    else {
+        g_dbgBox.x1 = LV_MIN(g_dbgBox.x1, a->x1); g_dbgBox.y1 = LV_MIN(g_dbgBox.y1, a->y1);
+        g_dbgBox.x2 = LV_MAX(g_dbgBox.x2, a->x2); g_dbgBox.y2 = LV_MAX(g_dbgBox.y2, a->y2);
+    }
+    g_dbgN++;
+    if (millis() - g_dbgT0 >= 2000) {
+        Serial.printf("[FLUSH] %lu areas in 2 s, box (%d,%d)-(%d,%d), last (%d,%d)-(%d,%d)\n",
+                      (unsigned long)g_dbgN, (int)g_dbgBox.x1, (int)g_dbgBox.y1, (int)g_dbgBox.x2, (int)g_dbgBox.y2,
+                      (int)a->x1, (int)a->y1, (int)a->x2, (int)a->y2);
+        g_dbgN = 0;
+        g_dbgT0 = millis();
     }
 }
+#endif
 
 static void lvFlushCb(lv_display_t *disp, const lv_area_t *area, uint8_t *pxMap)
 {
-    if (g_lcd != nullptr) {
-        if (DISPLAY_ROTATE_180) {
-            if (g_useDisplayFrameBuffers) {
-                uint8_t *target = static_cast<uint8_t *>(g_lcd->getFrameBufferByIndex(g_nextFrameBufferIndex));
-                if (target != nullptr) {
-                    rotateFullFrame180(pxMap, target);
-                    if (lv_display_flush_is_last(disp)) {
-                        ulTaskNotifyValueClear(nullptr, ULONG_MAX);
-                        g_lcd->switchFrameBufferTo(target);
-                        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
-                        g_nextFrameBufferIndex = (g_nextFrameBufferIndex + 1) % 2;
-                    }
-                }
-            } else if (g_drawBuf2 != nullptr) {
-                rotateFullFrame180(pxMap, static_cast<uint8_t *>(g_drawBuf2));
-                g_lcd->drawBitmap(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, static_cast<uint8_t *>(g_drawBuf2), -1);
-            }
-        } else if (g_useDisplayFrameBuffers) {
-            if (lv_display_flush_is_last(disp)) {
-                ulTaskNotifyValueClear(nullptr, ULONG_MAX);
-                g_lcd->switchFrameBufferTo(pxMap);
-                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
-            }
-        } else {
-            g_lcd->drawBitmap(area->x1, area->y1,
-                              area->x2 - area->x1 + 1, area->y2 - area->y1 + 1, pxMap, -1);
-        }
+#if FLUSH_DEBUG
+    flushDebug(area);
+#endif
+    /* DIRECT mode: LVGL already drew into the frame buffer the panel scans out */
+    if (!g_direct && g_lcd != nullptr) {
+        g_lcd->drawBitmap(area->x1, area->y1,
+                          area->x2 - area->x1 + 1, area->y2 - area->y1 + 1, pxMap);
     }
     lv_display_flush_ready(disp);
 }
-
-static IRAM_ATTR bool lcdRefreshFinishCb(void *userData)
-{
-    TaskHandle_t task = static_cast<TaskHandle_t>(userData);
-    if (task == nullptr) return false;
-    BaseType_t needYield = pdFALSE;
-    vTaskNotifyGiveFromISR(task, &needYield);
-    return needYield == pdTRUE;
-}
-
-/* true while the finger stays down: used to play the beep only once */
-static bool g_fingerDown = false;
 
 static void lvTouchReadCb(lv_indev_t *indev, lv_indev_data_t *data)
 {
@@ -109,14 +107,10 @@ static void lvTouchReadCb(lv_indev_t *indev, lv_indev_data_t *data)
     if (g_touch == nullptr) return;
 
     TouchPoint points[1];
-    if (g_touch->readPoints(points, 1, 0) <= 0) {
-        g_fingerDown = false;
-        return;
-    }
+    if (g_touch->readPoints(points, 1, 0) <= 0) return;
 
     int32_t x = points[0].x;
     int32_t y = points[0].y;
-
     if (TOUCH_SWAP_XY)  { const int32_t t = x; x = y; y = t; }
     if (TOUCH_MIRROR_X) x = SCREEN_WIDTH  - 1 - x;
     if (TOUCH_MIRROR_Y) y = SCREEN_HEIGHT - 1 - y;
@@ -134,10 +128,6 @@ static void lvTouchReadCb(lv_indev_t *indev, lv_indev_data_t *data)
     data->state   = LV_INDEV_STATE_PRESSED;
     data->point.x = (int16_t)x;
     data->point.y = (int16_t)y;
-
-    /* beep only on the finger's falling edge, not for the whole press */
-    if (AUDIO_TOUCH_BEEP && !g_fingerDown) audioPlay(SND_TOUCH);
-    g_fingerDown = true;
 
 #if SHOW_TOUCH_DEBUG
     char t[48];
@@ -159,107 +149,12 @@ static void lvglTask(void *arg)
             }
             xSemaphoreGive(g_lvglMutex);
         }
-        waitMs = constrain(waitMs, 20U, 50U);
+        waitMs = constrain(waitMs, 10U, 50U);
         vTaskDelay(pdMS_TO_TICKS(waitMs));
     }
 }
 
-static bool initBacklight()
-{
-    g_backlight = new BacklightPWM_LEDC(LCD_BL_IO, LCD_BL_ON_LEVEL);
-    if (g_backlight == nullptr || !g_backlight->begin()) {
-        Serial.println("Backlight init failed");
-        return false;
-    }
-    g_backlight->setBrightness(g_luminosita);
-    return true;
-}
-
-static bool initLcd()
-{
-    BusDSI *bus = new BusDSI(
-        LCD_DSI_LANE_NUM, LCD_DSI_LANE_RATE_MBPS, LCD_DPI_CLOCK_MHZ,
-        ESP_PANEL_LCD_COLOR_BITS_RGB565, SCREEN_WIDTH, SCREEN_HEIGHT,
-        LCD_HSYNC_PULSE_WIDTH, LCD_HSYNC_BACK_PORCH, LCD_HSYNC_FRONT_PORCH,
-        LCD_VSYNC_PULSE_WIDTH, LCD_VSYNC_BACK_PORCH, LCD_VSYNC_FRONT_PORCH,
-        LCD_DSI_PHY_LDO_ID
-    );
-    if (bus == nullptr) return false;
-
-    g_lcd = new LCD_EK79007(bus, SCREEN_WIDTH, SCREEN_HEIGHT,
-                            ESP_PANEL_LCD_COLOR_BITS_RGB565, LCD_RST_IO);
-    if (g_lcd == nullptr) return false;
-
-    if (!g_lcd->configFrameBufferNumber(2)) {
-        Serial.println("Double framebuffer not available: using the LVGL buffers");
-    }
-    if (!g_lcd->begin()) {
-        Serial.println("LCD begin failed");
-        return false;
-    }
-    if (g_lcd->getBasicAttributes().basic_bus_spec.isFunctionValid(
-            LCD::BasicBusSpecification::FUNC_DISPLAY_ON_OFF)) {
-        g_lcd->setDisplayOnOff(true);
-    }
-    return true;
-}
-
-static bool beginTouchAtAddress(uint8_t address)
-{
-    esp_lcd_panel_io_i2c_config_t touchIo = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG_WITH_ADDR(address);
-
-    BusI2C::Config cfg = {};
-    cfg.host_id = TOUCH_I2C_NUM;
-    cfg.host = BusI2C::HostPartialConfig{
-        .sda_io_num = TOUCH_SDA_IO,
-        .scl_io_num = TOUCH_SCL_IO,
-        .sda_pullup_en = true,
-        .scl_pullup_en = true,
-        .clk_speed = 400000,
-    };
-    cfg.control_panel = touchIo;
-
-    BusI2C *bus = new BusI2C(cfg);
-    if (bus == nullptr) return false;
-
-    TouchGT911 *touch = new TouchGT911(bus, SCREEN_WIDTH, SCREEN_HEIGHT, TOUCH_RST_IO, TOUCH_INT_IO);
-    if (touch == nullptr) { delete bus; return false; }
-
-    touch->configResetActiveLevel(0);
-    touch->configInterruptActiveLevel(0);
-
-    if (!touch->begin()) {
-        Serial.printf("GT911 begin failed at 0x%02X\n", address);
-        snprintf(g_touchStatus, sizeof(g_touchStatus), "Touch: fail 0x%02X", address);
-        delete touch;
-        delete bus;
-        return false;
-    }
-
-    /* We apply the transformations ourselves in the read callback, not here */
-    touch->swapXY(false);
-    touch->mirrorX(false);
-    touch->mirrorY(false);
-
-    g_touchBus = bus;
-    g_touch = touch;
-    Serial.printf("GT911 ready at 0x%02X\n", address);
-    snprintf(g_touchStatus, sizeof(g_touchStatus), "Touch OK 0x%02X", address);
-    return true;
-}
-
-static bool initTouch()
-{
-    if (beginTouchAtAddress(ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS)) return true;
-    if (beginTouchAtAddress(ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP)) return true;
-    Serial.println("GT911 not found: continuing without touch");
-    snprintf(g_touchStatus, sizeof(g_touchStatus), "Touch: NO");
-    g_touch = nullptr;
-    g_touchBus = nullptr;
-    return false;
-}
-
-static void *allocLvglBuffer(size_t bytes)
+static void *allocDrawBuffer(size_t bytes)
 {
     void *p = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
     if (p == nullptr) p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -268,11 +163,23 @@ static void *allocLvglBuffer(size_t bytes)
 
 bool initBoardLvgl()
 {
-    Serial.println("Init display Waveshare ESP32-P4 7B");
+    Serial.println("Init display Waveshare ESP32-S3-Touch-LCD-7");
 
-    initBacklight();
-    if (!initLcd()) return false;
-    initTouch();
+    g_board = new Board();
+    g_board->init();
+    if (!g_board->begin()) {
+        Serial.println("Board begin failed");
+        return false;
+    }
+    g_lcd       = g_board->getLCD();
+    g_touch     = g_board->getTouch();
+    g_backlight = g_board->getBacklight();
+    if (g_lcd == nullptr) {
+        Serial.println("LCD not available");
+        return false;
+    }
+    snprintf(g_touchStatus, sizeof(g_touchStatus), g_touch != nullptr ? "Touch OK (GT911)" : "Touch: NO");
+    backlightOn(true);
 
     lv_init();
     lv_tick_set_cb(lvTickMillis);
@@ -284,26 +191,25 @@ bool initBoardLvgl()
     if (display == nullptr) return false;
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
     lv_display_set_flush_cb(display, lvFlushCb);
-    lv_timer_set_period(lv_display_get_refr_timer(display), 50);
+    lv_timer_set_period(lv_display_get_refr_timer(display), 33);
 
-    const size_t frameBytes = (size_t)SCREEN_WIDTH * SCREEN_HEIGHT * sizeof(lv_color_t);
-    void *fb0 = g_lcd->getFrameBufferByIndex(0);
-    void *fb1 = g_lcd->getFrameBufferByIndex(1);
-    g_useDisplayFrameBuffers = (fb0 != nullptr && fb1 != nullptr);
-
-    g_drawBuf1 = allocLvglBuffer(frameBytes);
-    if (g_drawBuf1 == nullptr) {
-        Serial.println("LVGL buffer allocation failed");
-        return false;
-    }
-    if (DISPLAY_ROTATE_180 && !g_useDisplayFrameBuffers) {
-        g_drawBuf2 = allocLvglBuffer(frameBytes);
-        if (g_drawBuf2 == nullptr) {
-            Serial.println("Rotation buffer allocation failed");
+    void *fb = g_lcd->getFrameBufferByIndex(0);
+    if (fb != nullptr) {
+        g_direct = true;
+        const size_t fbBytes = (size_t)SCREEN_WIDTH * SCREEN_HEIGHT * sizeof(uint16_t);
+        lv_display_set_buffers(display, fb, nullptr, fbBytes, LV_DISPLAY_RENDER_MODE_DIRECT);
+        Serial.println("LVGL: direct mode into the panel frame buffer");
+    } else {
+        const size_t bufBytes = (size_t)SCREEN_WIDTH * DRAW_BUF_LINES * sizeof(uint16_t);
+        void *buf1 = allocDrawBuffer(bufBytes);
+        void *buf2 = allocDrawBuffer(bufBytes);
+        if (buf1 == nullptr || buf2 == nullptr) {
+            Serial.println("LVGL buffer allocation failed");
             return false;
         }
+        lv_display_set_buffers(display, buf1, buf2, bufBytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+        Serial.println("LVGL: partial mode (no frame buffer available)");
     }
-    lv_display_set_buffers(display, g_drawBuf1, nullptr, frameBytes, LV_DISPLAY_RENDER_MODE_FULL);
 
     if (g_touch != nullptr) {
         lv_indev_t *indev = lv_indev_create();
@@ -317,9 +223,6 @@ bool initBoardLvgl()
     if (xTaskCreatePinnedToCore(lvglTask, "lvgl", 8192, nullptr, 3, &g_lvglTask, ARDUINO_RUNNING_CORE) != pdPASS) {
         Serial.println("LVGL task creation failed");
         return false;
-    }
-    if (g_useDisplayFrameBuffers) {
-        g_lcd->attachRefreshFinishCallback(lcdRefreshFinishCb, g_lvglTask);
     }
     return true;
 }
@@ -353,7 +256,7 @@ void boardSetBrightness(uint8_t percent)
     if (percent < 5) percent = 5;
     if (percent > 100) percent = 100;
     g_luminosita = percent;
-    if (g_screenOn && g_backlight != nullptr) g_backlight->setBrightness(percent);
+    if (g_screenOn) backlightOn(true);
 }
 
 uint8_t boardGetBrightness() { return g_luminosita; }

@@ -1,25 +1,29 @@
 /* ============================================================================
- *  sport_p4 - configuration
- *  Board: Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (1024x600, EK79007, GT911)
- *
- *  The hardware section is identical to bitaxe_dashboard_p4 / meteo_p4: it is the
- *  layer already validated on this board, do not touch it.
+ *  f1desk - configuration
+ *  Board: Waveshare ESP32-S3-Touch-LCD-7 (800x480, ST7262 RGB, GT911, CH422G).
+ *  Display pins and timings live in the display library's board profile.
  * ========================================================================== */
 #pragma once
 
 #include <Arduino.h>
 
 /* ---- Screen -------------------------------------------------------------- */
-static constexpr uint16_t SCREEN_WIDTH  = 1024;
-static constexpr uint16_t SCREEN_HEIGHT = 600;
+static constexpr uint16_t SCREEN_WIDTH  = 800;
+static constexpr uint16_t SCREEN_HEIGHT = 480;
 
 /* ---- WiFi ---------------------------------------------------------------- */
-/* Enter your WiFi network here (mind upper/lower case). */
+/* Development WiFi: copy secrets.example.h to secrets.h (git-ignored) and fill
+ * it in. The on-screen setup will replace this before the gift. */
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
 static constexpr char WIFI_SSID[]     = "YOUR_NETWORK";
 static constexpr char WIFI_PASSWORD[] = "YOUR_PASSWORD";
+#endif
 
-/* Italian time zone with automatic daylight saving change */
-static constexpr char TZ_ITALIA[] = "CET-1CEST,M3.5.0,M10.5.0/3";
+/* Default time zone (US Pacific, automatic daylight saving). POSIX TZ format.
+ * The on-screen setup will let the owner choose. */
+static constexpr char TZ_DEFAULT[] = "PST8PDT,M3.2.0,M11.1.0";
 
 static constexpr uint32_t WEB_HTTP_TIMEOUT_MS = 12000;
 
@@ -68,39 +72,13 @@ static constexpr uint32_t NOTIFICA_DURATA_MS = 20000;
  * alert (goal, whistle, flag...), which also brings up the right screen.      */
 static constexpr uint32_t SCREEN_TIMEOUT_MS = 120000;   /* standby after 2 minutes */
 
-/* ---- Display: pins and timing (from the already validated sketch) -------- */
-static constexpr int  LCD_RST_IO      = 33;
-static constexpr int  LCD_BL_IO       = 32;
-static constexpr bool LCD_BL_ON_LEVEL = 0;      /* backlight ACTIVE LOW */
-static constexpr int  TOUCH_SDA_IO    = 7;
-static constexpr int  TOUCH_SCL_IO    = 8;
-static constexpr int  TOUCH_I2C_NUM   = 1;
-static constexpr int  TOUCH_RST_IO    = -1;
-static constexpr int  TOUCH_INT_IO    = -1;
-
-static constexpr int LCD_DSI_PHY_LDO_ID     = 3;
-static constexpr int LCD_DSI_LANE_NUM       = 2;
-static constexpr int LCD_DSI_LANE_RATE_MBPS = 1000;
-static constexpr int LCD_DPI_CLOCK_MHZ      = 52;
-static constexpr int LCD_HSYNC_PULSE_WIDTH  = 10;
-static constexpr int LCD_HSYNC_BACK_PORCH   = 160;
-static constexpr int LCD_HSYNC_FRONT_PORCH  = 160;
-static constexpr int LCD_VSYNC_PULSE_WIDTH  = 1;
-static constexpr int LCD_VSYNC_BACK_PORCH   = 23;
-static constexpr int LCD_VSYNC_FRONT_PORCH  = 12;
+/* ---- Display: pins and timing ------------------------------------------- */
+/* In the display library's board profile (BOARD_WAVESHARE_ESP32_S3_TOUCH_LCD_7). */
 
 /* ---- Orientation --------------------------------------------------------- */
-/* The panel is mounted upside down: the image is rotated by 180 degrees in
- * software. The touch, therefore, is left as it is.                          */
-static constexpr bool DISPLAY_ROTATE_180 = true;
 static constexpr bool TOUCH_MIRROR_X     = false;
 static constexpr bool TOUCH_MIRROR_Y     = false;
 static constexpr bool TOUCH_SWAP_XY      = false;
 
 /* 1 = show the touch coordinates in the header (diagnostics) */
 #define SHOW_TOUCH_DEBUG 0
-
-/* ---- Audio (ES8311 codec + supplied speaker) ----------------------------- */
-/* 75 = 0 dB on the DAC volume register. Above that it clips. */
-static constexpr uint8_t AUDIO_VOLUME     = 75;
-static constexpr bool    AUDIO_TOUCH_BEEP = true;

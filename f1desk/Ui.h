@@ -1,14 +1,12 @@
 /* ============================================================================
  *  Ui - theme, geometry and screen API
  *
- *  GEOMETRY (1024 x 600 screen):
+ *  GEOMETRY (800 x 480 screen):
  *
- *    header      y   0 ..  46    title, clock, WiFi
- *    banner      y  46 ..  76    alerts (goals, flags) or status line
- *    tab bar     y  76 .. 134    [F1][FOOTBALL]  + sub-tabs of the section
- *                                F1:       5 tabs 146 px, step 150 from x=266
- *                                FOOTBALL: 6 tabs 119 px, step 125 from x=266
- *    content     y 134 .. 600    466 high, usable area 1008 x 450 from (8,8)
+ *    header      y   0 ..  40    title, clock, WiFi
+ *    banner      y  40 ..  64    alerts (flags, leader) or status line
+ *    tab bar     y  64 .. 112    F1 pages, spread across the full width
+ *    content     y 112 .. 480    368 high, usable area 784 x 352 from (8,8)
  * ========================================================================== */
 #pragma once
 
@@ -17,31 +15,22 @@
 #include "DataModel.h"
 
 /* ---- geometry ------------------------------------------------------------- */
-#define UI_W            1024
-#define UI_H            600
-#define UI_HEADER_H     46
-#define UI_BANNER_Y     46
-#define UI_BANNER_H     30
-#define UI_TABBAR_Y     (UI_BANNER_Y + UI_BANNER_H)     /* 76  */
-#define UI_TABBAR_H     58
-#define UI_CONTENT_Y    (UI_TABBAR_Y + UI_TABBAR_H)     /* 134 */
-#define UI_CONTENT_H    (UI_H - UI_CONTENT_Y)           /* 466 */
+#define UI_W            800
+#define UI_H            480
+#define UI_HEADER_H     40
+#define UI_BANNER_Y     40
+#define UI_BANNER_H     24
+#define UI_TABBAR_Y     (UI_BANNER_Y + UI_BANNER_H)     /* 64  */
+#define UI_TABBAR_H     48
+#define UI_CONTENT_Y    (UI_TABBAR_Y + UI_TABBAR_H)     /* 112 */
+#define UI_CONTENT_H    (UI_H - UI_CONTENT_Y)           /* 368 */
 #define UI_PAD          8
-#define UI_INNER_W      (UI_W - 2 * UI_PAD)             /* 1008 */
-#define UI_INNER_H      (UI_CONTENT_H - 2 * UI_PAD)     /* 450  */
+#define UI_INNER_W      (UI_W - 2 * UI_PAD)             /* 784 */
+#define UI_INNER_H      (UI_CONTENT_H - 2 * UI_PAD)     /* 352 */
 
-#define UI_TAB_Y        6
-#define UI_TAB_H        46
-#define UI_MAIN_F1_X    8
-#define UI_MAIN_F1_W    88
-#define UI_MAIN_CAL_X   102
-#define UI_MAIN_CAL_W   150
-#define UI_SUB_X0       266
-#define UI_SUB_F1_W     146
-#define UI_SUB_F1_STEP  150
-#define UI_SUB_CAL_W    119
-#define UI_SUB_CAL_STEP 125
-#define UI_SUB_MAX      6
+#define UI_TAB_Y        5
+#define UI_TAB_H        38
+#define UI_TAB_GAP      6
 
 #define UI_F1_PAGINE    5
 
@@ -74,6 +63,11 @@ lv_obj_t *uiBox(lv_obj_t *parent, lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_c
 /* changes the text only if different: avoids useless redraws */
 void      uiSetText(lv_obj_t *label, const char *txt);
 void      uiSetColor(lv_obj_t *label, lv_color_t c);
+/* The display is drawn directly into the visible frame buffer, so every redraw
+ * can be seen: these only touch the object (and invalidate it) on a real change. */
+void      uiVisibile(lv_obj_t *obj, bool visibile);
+void      uiSetBg(lv_obj_t *obj, lv_color_t c);
+void      uiSetFont(lv_obj_t *label, const lv_font_t *font);
 /* compound colour: S red, M yellow, H white, I green, W blue */
 lv_color_t uiColoreGomma(char g);
 
@@ -83,12 +77,6 @@ void uiF1Create(lv_obj_t *pagine[UI_F1_PAGINE]);
 void uiF1Update(uint8_t pagina, bool forza);
 /* status text for the banner when there are no alerts */
 void uiF1Stato(char *out, size_t n);
-
-void uiCalcioCreate(lv_obj_t *pagina);
-void uiCalcioUpdate(bool forza);
-void uiCalcioStato(char *out, size_t n);
-/* closes the match detail card, if open */
-void uiCalcioChiudiDettaglio();
 
 /* ---- framework -------------------------------------------------------------- */
 void uiCreate();

@@ -25,8 +25,9 @@ lv_color_t uiColoreGomma(char g)
  *  LIVE
  * ========================================================================= */
 #define LIVE_RIGHE      12          /* per column: 24 drivers at most */
-#define LIVE_RIGA_H     30
-#define LIVE_GRIGLIA_Y  86
+#define LIVE_RIGA_H     23
+#define LIVE_GRIGLIA_Y  66
+#define LIVE_COL_STEP   396
 
 struct RigaLive {
     lv_obj_t *pos, *bar, *tla, *nome, *gomma, *freccia, *v1, *v2, *tag;
@@ -50,43 +51,44 @@ static F1Dati *s_D = nullptr;
 
 static void creaLive(lv_obj_t *pg)
 {
-    lv_obj_t *card = uiCard(pg, UI_PAD, UI_PAD, UI_INNER_W, 70);
-    s_liveTitolo = uiCol(card, 0, 0, 640, &lv_font_montserrat_22, C_TEXT, LV_TEXT_ALIGN_LEFT);
-    s_liveSotto  = uiCol(card, 0, 30, 640, &lv_font_montserrat_16, C_MUTED, LV_TEXT_ALIGN_LEFT);
+    lv_obj_t *card = uiCard(pg, UI_PAD, UI_PAD, UI_INNER_W, 50);
+    lv_obj_set_style_pad_all(card, 6, 0);
+    s_liveTitolo = uiCol(card, 2, 0, 500, &lv_font_montserrat_18, C_TEXT, LV_TEXT_ALIGN_LEFT);
+    s_liveSotto  = uiCol(card, 2, 22, 500, &lv_font_montserrat_12, C_MUTED, LV_TEXT_ALIGN_LEFT);
 
-    s_chipGiro = uiCol(card, 650, 4, 120, &lv_font_montserrat_22, C_TEXT, LV_TEXT_ALIGN_RIGHT);
+    s_chipGiro = uiCol(card, 504, 8, 100, &lv_font_montserrat_18, C_TEXT, LV_TEXT_ALIGN_RIGHT);
 
-    s_chipPista = uiBox(card, 780, 2, 100, 48, C_GREEN);
-    s_lblPista = uiLabel(s_chipPista, "GREEN", &lv_font_montserrat_18, C_DARK);
+    s_chipPista = uiBox(card, 612, 0, 76, 36, C_GREEN);
+    s_lblPista = uiLabel(s_chipPista, "GREEN", &lv_font_montserrat_14, C_DARK);
     lv_obj_center(s_lblPista);
 
-    s_chipStato = uiBox(card, 888, 2, 102, 48, C_CARD2);
-    s_lblStato = uiLabel(s_chipStato, "--", &lv_font_montserrat_16, C_TEXT);
+    s_chipStato = uiBox(card, 694, 0, 76, 36, C_CARD2);
+    s_lblStato = uiLabel(s_chipStato, "--", &lv_font_montserrat_12, C_TEXT);
     lv_obj_center(s_lblStato);
 
     for (uint8_t col = 0; col < 2; ++col) {
-        const lv_coord_t x0 = UI_PAD + col * 512;
-        s_intest[col][0] = uiCol(pg, x0 + 236, LIVE_GRIGLIA_Y - 6, 114, &lv_font_montserrat_12, C_MUTED, LV_TEXT_ALIGN_RIGHT);
-        s_intest[col][1] = uiCol(pg, x0 + 352, LIVE_GRIGLIA_Y - 6, 94,  &lv_font_montserrat_12, C_MUTED, LV_TEXT_ALIGN_RIGHT);
+        const lv_coord_t x0 = UI_PAD + col * LIVE_COL_STEP;
+        s_intest[col][0] = uiCol(pg, x0 + 192, LIVE_GRIGLIA_Y - 4, 84, &lv_font_montserrat_12, C_MUTED, LV_TEXT_ALIGN_RIGHT);
+        s_intest[col][1] = uiCol(pg, x0 + 278, LIVE_GRIGLIA_Y - 4, 72, &lv_font_montserrat_12, C_MUTED, LV_TEXT_ALIGN_RIGHT);
         for (uint8_t r = 0; r < LIVE_RIGHE; ++r) {
             RigaLive &R = s_live[col * LIVE_RIGHE + r];
-            const lv_coord_t y = LIVE_GRIGLIA_Y + 10 + r * LIVE_RIGA_H;
-            R.pos     = uiCol(pg, x0,       y, 30,  &lv_font_montserrat_18, C_TEXT,  LV_TEXT_ALIGN_RIGHT);
-            R.bar     = uiBox(pg, x0 + 36,  y + 1, 5, 20, C_MUTED);
-            R.tla     = uiCol(pg, x0 + 46,  y, 52,  &lv_font_montserrat_18, C_TEXT,  LV_TEXT_ALIGN_LEFT);
-            R.nome    = uiCol(pg, x0 + 100, y + 3, 70,  &lv_font_montserrat_14, C_MUTED, LV_TEXT_ALIGN_LEFT);
-            R.gomma   = uiCol(pg, x0 + 172, y + 2, 40,  &lv_font_montserrat_16, C_MUTED, LV_TEXT_ALIGN_LEFT);
-            R.freccia = uiCol(pg, x0 + 214, y + 2, 20,  &lv_font_montserrat_16, C_GREEN, LV_TEXT_ALIGN_CENTER);
-            R.v1      = uiCol(pg, x0 + 236, y + 1, 114, &lv_font_montserrat_16, C_TEXT,  LV_TEXT_ALIGN_RIGHT);
-            R.v2      = uiCol(pg, x0 + 352, y + 1, 94,  &lv_font_montserrat_16, C_MUTED, LV_TEXT_ALIGN_RIGHT);
-            R.tag     = uiCol(pg, x0 + 450, y + 2, 46,  &lv_font_montserrat_14, C_YELLOW, LV_TEXT_ALIGN_CENTER);
-            lv_obj_add_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
+            const lv_coord_t y = LIVE_GRIGLIA_Y + 12 + r * LIVE_RIGA_H;
+            R.pos     = uiCol(pg, x0,       y, 24, &lv_font_montserrat_16, C_TEXT,  LV_TEXT_ALIGN_RIGHT);
+            R.bar     = uiBox(pg, x0 + 28,  y + 1, 4, 17, C_MUTED);
+            R.tla     = uiCol(pg, x0 + 36,  y, 42, &lv_font_montserrat_16, C_TEXT,  LV_TEXT_ALIGN_LEFT);
+            R.nome    = uiCol(pg, x0 + 80,  y + 3, 58, &lv_font_montserrat_12, C_MUTED, LV_TEXT_ALIGN_LEFT);
+            R.gomma   = uiCol(pg, x0 + 140, y + 1, 32, &lv_font_montserrat_14, C_MUTED, LV_TEXT_ALIGN_LEFT);
+            R.freccia = uiCol(pg, x0 + 174, y + 1, 16, &lv_font_montserrat_14, C_GREEN, LV_TEXT_ALIGN_CENTER);
+            R.v1      = uiCol(pg, x0 + 192, y + 1, 84, &lv_font_montserrat_14, C_TEXT,  LV_TEXT_ALIGN_RIGHT);
+            R.v2      = uiCol(pg, x0 + 278, y + 1, 72, &lv_font_montserrat_14, C_MUTED, LV_TEXT_ALIGN_RIGHT);
+            R.tag     = uiCol(pg, x0 + 352, y + 2, 38, &lv_font_montserrat_12, C_YELLOW, LV_TEXT_ALIGN_CENTER);
+            uiVisibile(R.bar, false);
         }
     }
 
-    s_liveVuoto = uiCol(pg, UI_PAD + 40, LIVE_GRIGLIA_Y + 30, UI_INNER_W - 80, &lv_font_montserrat_22, C_MUTED, LV_TEXT_ALIGN_CENTER);
+    s_liveVuoto = uiCol(pg, UI_PAD + 30, LIVE_GRIGLIA_Y + 20, UI_INNER_W - 60, &lv_font_montserrat_18, C_MUTED, LV_TEXT_ALIGN_CENTER);
     lv_label_set_long_mode(s_liveVuoto, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_add_flag(s_liveVuoto, LV_OBJ_FLAG_HIDDEN);
+    uiVisibile(s_liveVuoto, false);
 }
 
 static void testoPista(uint8_t s, const char **txt, lv_color_t *bg, lv_color_t *fg)
@@ -171,11 +173,11 @@ static void aggiornaLive(bool forza)
     lv_color_t bg, fg;
     testoPista(L.pista, &t, &bg, &fg);
     uiSetText(s_lblPista, t);
-    lv_obj_set_style_bg_color(s_chipPista, bg, 0);
+    uiSetBg(s_chipPista, bg);
     uiSetColor(s_lblPista, fg);
     testoStato(L.stato, L.connesso, &t, &bg);
     uiSetText(s_lblStato, t);
-    lv_obj_set_style_bg_color(s_chipStato, bg, 0);
+    uiSetBg(s_chipStato, bg);
 
     for (uint8_t c = 0; c < 2; ++c) {
         uiSetText(s_intest[c][0], L.n == 0 ? "" : (gara ? "GAP" : "BEST LAP"));
@@ -199,9 +201,9 @@ static void aggiornaLive(bool forza)
             }
         }
         uiSetText(s_liveVuoto, s.c_str());
-        lv_obj_remove_flag(s_liveVuoto, LV_OBJ_FLAG_HIDDEN);
+        uiVisibile(s_liveVuoto, true);
     } else {
-        lv_obj_add_flag(s_liveVuoto, LV_OBJ_FLAG_HIDDEN);
+        uiVisibile(s_liveVuoto, false);
     }
 
     /* absolute best time for the gaps in practice/qualifying */
@@ -215,15 +217,15 @@ static void aggiornaLive(bool forza)
         if (k >= L.n) {
             uiSetText(R.pos, ""); uiSetText(R.tla, ""); uiSetText(R.nome, ""); uiSetText(R.gomma, "");
             uiSetText(R.freccia, ""); uiSetText(R.v1, ""); uiSetText(R.v2, ""); uiSetText(R.tag, "");
-            lv_obj_add_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
+            uiVisibile(R.bar, false);
             continue;
         }
         const F1LivePilota &p = L.p[k];
         if (p.pos > 0) snprintf(buf, sizeof(buf), "%u", p.pos);
         else           snprintf(buf, sizeof(buf), "-");
         uiSetText(R.pos, buf);
-        lv_obj_remove_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_bg_color(R.bar, lv_color_hex(p.colore), 0);
+        uiVisibile(R.bar, true);
+        uiSetBg(R.bar, lv_color_hex(p.colore));
         uiSetText(R.tla, p.tla);
         uiSetText(R.nome, p.cognome);
         if (p.gomma != 0) {
@@ -274,7 +276,12 @@ static void aggiornaLive(bool forza)
 /* ===========================================================================
  *  DRIVERS
  * ========================================================================= */
-#define CLASS_RIGHE 13
+#define CLASS_RIGHE   13            /* per column: 26 drivers at most */
+#define CLASS_COL_STEP 396
+#define CLASS_Y0      30
+
+/* row height: 11 rows per column for a normal grid, 13 if more drivers scored */
+static lv_coord_t altezzaRiga(uint8_t perCol) { return perCol > 11 ? 24 : 29; }
 
 struct RigaPilota {
     lv_obj_t *pos, *bar, *cod, *nome, *team, *punti, *vitt;
@@ -285,20 +292,19 @@ static uint32_t   s_pilotiVer = 0xFFFFFFFF;
 
 static void creaPiloti(lv_obj_t *pg)
 {
-    s_pilotiTitolo = uiCol(pg, UI_PAD + 4, 6, UI_INNER_W, &lv_font_montserrat_20, C_TEXT, LV_TEXT_ALIGN_LEFT);
+    s_pilotiTitolo = uiCol(pg, UI_PAD + 4, 4, UI_INNER_W, &lv_font_montserrat_18, C_TEXT, LV_TEXT_ALIGN_LEFT);
     for (uint8_t col = 0; col < 2; ++col) {
-        const lv_coord_t x0 = UI_PAD + col * 512;
+        const lv_coord_t x0 = UI_PAD + col * CLASS_COL_STEP;
         for (uint8_t r = 0; r < CLASS_RIGHE; ++r) {
             RigaPilota &R = s_piloti[col * CLASS_RIGHE + r];
-            const lv_coord_t y = 38 + r * 32;
-            R.pos   = uiCol(pg, x0,       y, 32,  &lv_font_montserrat_20, C_TEXT,   LV_TEXT_ALIGN_RIGHT);
-            R.bar   = uiBox(pg, x0 + 38,  y + 1, 5, 22, C_MUTED);
-            R.cod   = uiCol(pg, x0 + 48,  y, 56,  &lv_font_montserrat_20, C_TEXT,   LV_TEXT_ALIGN_LEFT);
-            R.nome  = uiCol(pg, x0 + 106, y + 2, 140, &lv_font_montserrat_16, C_TEXT, LV_TEXT_ALIGN_LEFT);
-            R.team  = uiCol(pg, x0 + 248, y + 4, 128, &lv_font_montserrat_14, C_MUTED, LV_TEXT_ALIGN_LEFT);
-            R.punti = uiCol(pg, x0 + 378, y, 70,  &lv_font_montserrat_20, C_ORANGE, LV_TEXT_ALIGN_RIGHT);
-            R.vitt  = uiCol(pg, x0 + 452, y + 4, 42,  &lv_font_montserrat_14, C_MUTED, LV_TEXT_ALIGN_RIGHT);
-            lv_obj_add_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
+            R.pos   = uiCol(pg, x0,       0, 28,  &lv_font_montserrat_16, C_TEXT,   LV_TEXT_ALIGN_RIGHT);
+            R.bar   = uiBox(pg, x0 + 32,  0, 4, 18, C_MUTED);
+            R.cod   = uiCol(pg, x0 + 40,  0, 44,  &lv_font_montserrat_16, C_TEXT,   LV_TEXT_ALIGN_LEFT);
+            R.nome  = uiCol(pg, x0 + 86,  0, 104, &lv_font_montserrat_14, C_TEXT,   LV_TEXT_ALIGN_LEFT);
+            R.team  = uiCol(pg, x0 + 192, 0, 104, &lv_font_montserrat_12, C_MUTED,  LV_TEXT_ALIGN_LEFT);
+            R.punti = uiCol(pg, x0 + 298, 0, 52,  &lv_font_montserrat_16, C_ORANGE, LV_TEXT_ALIGN_RIGHT);
+            R.vitt  = uiCol(pg, x0 + 352, 0, 38,  &lv_font_montserrat_12, C_MUTED,  LV_TEXT_ALIGN_RIGHT);
+            uiVisibile(R.bar, false);
         }
     }
 }
@@ -324,21 +330,26 @@ static void aggiornaPiloti(bool forza)
     uiSetText(s_pilotiTitolo, buf);
 
     const uint8_t perCol = d.nPiloti > 2 * 11 ? CLASS_RIGHE : 11;
+    const lv_coord_t rh = altezzaRiga(perCol);
     for (uint8_t col = 0; col < 2; ++col) {
         for (uint8_t r = 0; r < CLASS_RIGHE; ++r) {
             RigaPilota &R = s_piloti[col * CLASS_RIGHE + r];
+            const lv_coord_t y = CLASS_Y0 + r * rh;
+            lv_obj_set_y(R.pos, y);   lv_obj_set_y(R.bar, y + 1); lv_obj_set_y(R.cod, y);
+            lv_obj_set_y(R.nome, y + 2); lv_obj_set_y(R.team, y + 3);
+            lv_obj_set_y(R.punti, y); lv_obj_set_y(R.vitt, y + 3);
             const uint8_t k = col * perCol + r;
             if (r >= perCol || k >= d.nPiloti) {
                 uiSetText(R.pos, ""); uiSetText(R.cod, ""); uiSetText(R.nome, "");
                 uiSetText(R.team, ""); uiSetText(R.punti, ""); uiSetText(R.vitt, "");
-                lv_obj_add_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
+                uiVisibile(R.bar, false);
                 continue;
             }
             const F1PilotaClass &p = d.piloti[k];
             snprintf(buf, sizeof(buf), "%u", p.pos);
             uiSetText(R.pos, buf);
-            lv_obj_remove_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_style_bg_color(R.bar, lv_color_hex(p.colore), 0);
+            uiVisibile(R.bar, true);
+            uiSetBg(R.bar, lv_color_hex(p.colore));
             uiSetText(R.cod, p.codice);
             uiSetText(R.nome, p.cognome);
             uiSetText(R.team, p.team);
@@ -363,26 +374,26 @@ static uint32_t  s_teamVer = 0xFFFFFFFF;
 
 static void creaTeam(lv_obj_t *pg)
 {
-    s_teamTitolo = uiCol(pg, UI_PAD + 4, 6, UI_INNER_W, &lv_font_montserrat_20, C_TEXT, LV_TEXT_ALIGN_LEFT);
+    s_teamTitolo = uiCol(pg, UI_PAD + 4, 4, UI_INNER_W, &lv_font_montserrat_18, C_TEXT, LV_TEXT_ALIGN_LEFT);
     for (uint8_t r = 0; r < 12; ++r) {
         RigaTeam &R = s_team[r];
-        const lv_coord_t y = 40 + r * 34;
+        const lv_coord_t y = 32 + r * 26;
         const lv_coord_t x0 = UI_PAD;
-        R.pos  = uiCol(pg, x0, y, 34, &lv_font_montserrat_20, C_TEXT, LV_TEXT_ALIGN_RIGHT);
-        R.bar  = uiBox(pg, x0 + 42, y + 1, 6, 24, C_MUTED);
-        R.nome = uiCol(pg, x0 + 58, y, 250, &lv_font_montserrat_20, C_TEXT, LV_TEXT_ALIGN_LEFT);
+        R.pos  = uiCol(pg, x0, y, 28, &lv_font_montserrat_16, C_TEXT, LV_TEXT_ALIGN_RIGHT);
+        R.bar  = uiBox(pg, x0 + 34, y + 1, 5, 18, C_MUTED);
+        R.nome = uiCol(pg, x0 + 46, y, 196, &lv_font_montserrat_16, C_TEXT, LV_TEXT_ALIGN_LEFT);
         R.barra = lv_bar_create(pg);
-        lv_obj_set_pos(R.barra, x0 + 316, y + 6);
-        lv_obj_set_size(R.barra, 480, 14);
+        lv_obj_set_pos(R.barra, x0 + 246, y + 4);
+        lv_obj_set_size(R.barra, 356, 12);
         lv_bar_set_range(R.barra, 0, 1000);
         lv_obj_set_style_bg_color(R.barra, C_CARD2, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(R.barra, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_radius(R.barra, 4, LV_PART_MAIN);
         lv_obj_set_style_radius(R.barra, 4, LV_PART_INDICATOR);
-        R.punti = uiCol(pg, x0 + 806, y, 100, &lv_font_montserrat_22, C_ORANGE, LV_TEXT_ALIGN_RIGHT);
-        R.vitt  = uiCol(pg, x0 + 912, y + 4, 90, &lv_font_montserrat_14, C_MUTED, LV_TEXT_ALIGN_RIGHT);
-        lv_obj_add_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(R.barra, LV_OBJ_FLAG_HIDDEN);
+        R.punti = uiCol(pg, x0 + 608, y - 1, 84, &lv_font_montserrat_18, C_ORANGE, LV_TEXT_ALIGN_RIGHT);
+        R.vitt  = uiCol(pg, x0 + 698, y + 3, 84, &lv_font_montserrat_12, C_MUTED, LV_TEXT_ALIGN_RIGHT);
+        uiVisibile(R.bar, false);
+        uiVisibile(R.barra, false);
     }
 }
 
@@ -405,17 +416,17 @@ static void aggiornaTeam(bool forza)
         RigaTeam &R = s_team[r];
         if (r >= d.nTeam) {
             uiSetText(R.pos, ""); uiSetText(R.nome, ""); uiSetText(R.punti, ""); uiSetText(R.vitt, "");
-            lv_obj_add_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(R.barra, LV_OBJ_FLAG_HIDDEN);
+            uiVisibile(R.bar, false);
+            uiVisibile(R.barra, false);
             continue;
         }
         const F1TeamClass &t = d.team[r];
         snprintf(buf, sizeof(buf), "%u", t.pos);
         uiSetText(R.pos, buf);
-        lv_obj_remove_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_bg_color(R.bar, lv_color_hex(t.colore), 0);
+        uiVisibile(R.bar, true);
+        uiSetBg(R.bar, lv_color_hex(t.colore));
         uiSetText(R.nome, t.nome);
-        lv_obj_remove_flag(R.barra, LV_OBJ_FLAG_HIDDEN);
+        uiVisibile(R.barra, true);
         lv_obj_set_style_bg_color(R.barra, lv_color_hex(t.colore), LV_PART_INDICATOR);
         lv_bar_set_value(R.barra, (int32_t)(t.punti * 1000.0f / max), LV_ANIM_OFF);
         fmtPunti(t.punti, buf, sizeof(buf));
@@ -438,21 +449,20 @@ static uint32_t  s_risVer = 0xFFFFFFFF;
 
 static void creaRis(lv_obj_t *pg)
 {
-    s_risTitolo = uiCol(pg, UI_PAD + 4, 6, UI_INNER_W, &lv_font_montserrat_20, C_TEXT, LV_TEXT_ALIGN_LEFT);
+    s_risTitolo = uiCol(pg, UI_PAD + 4, 4, UI_INNER_W, &lv_font_montserrat_18, C_TEXT, LV_TEXT_ALIGN_LEFT);
     for (uint8_t col = 0; col < 2; ++col) {
-        const lv_coord_t x0 = UI_PAD + col * 512;
+        const lv_coord_t x0 = UI_PAD + col * CLASS_COL_STEP;
         for (uint8_t r = 0; r < CLASS_RIGHE; ++r) {
             RigaRis &R = s_ris[col * CLASS_RIGHE + r];
-            const lv_coord_t y = 38 + r * 32;
-            R.pos     = uiCol(pg, x0,       y, 30,  &lv_font_montserrat_20, C_TEXT,   LV_TEXT_ALIGN_RIGHT);
-            R.bar     = uiBox(pg, x0 + 36,  y + 1, 5, 22, C_MUTED);
-            R.cod     = uiCol(pg, x0 + 46,  y, 54,  &lv_font_montserrat_20, C_TEXT,   LV_TEXT_ALIGN_LEFT);
-            R.nome    = uiCol(pg, x0 + 102, y + 3, 116, &lv_font_montserrat_14, C_MUTED, LV_TEXT_ALIGN_LEFT);
-            R.tempo   = uiCol(pg, x0 + 220, y + 2, 122, &lv_font_montserrat_16, C_TEXT, LV_TEXT_ALIGN_RIGHT);
-            R.griglia = uiCol(pg, x0 + 346, y + 4, 58,  &lv_font_montserrat_14, C_MUTED, LV_TEXT_ALIGN_RIGHT);
-            R.punti   = uiCol(pg, x0 + 406, y + 2, 46,  &lv_font_montserrat_16, C_ORANGE, LV_TEXT_ALIGN_RIGHT);
-            R.gv      = uiCol(pg, x0 + 456, y + 4, 38,  &lv_font_montserrat_14, C_PURPLE, LV_TEXT_ALIGN_CENTER);
-            lv_obj_add_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
+            R.pos     = uiCol(pg, x0,       0, 26, &lv_font_montserrat_16, C_TEXT,   LV_TEXT_ALIGN_RIGHT);
+            R.bar     = uiBox(pg, x0 + 30,  0, 4, 18, C_MUTED);
+            R.cod     = uiCol(pg, x0 + 38,  0, 44, &lv_font_montserrat_16, C_TEXT,   LV_TEXT_ALIGN_LEFT);
+            R.nome    = uiCol(pg, x0 + 84,  0, 88, &lv_font_montserrat_12, C_MUTED,  LV_TEXT_ALIGN_LEFT);
+            R.tempo   = uiCol(pg, x0 + 174, 0, 96, &lv_font_montserrat_14, C_TEXT,   LV_TEXT_ALIGN_RIGHT);
+            R.griglia = uiCol(pg, x0 + 272, 0, 48, &lv_font_montserrat_12, C_MUTED,  LV_TEXT_ALIGN_RIGHT);
+            R.punti   = uiCol(pg, x0 + 322, 0, 34, &lv_font_montserrat_14, C_ORANGE, LV_TEXT_ALIGN_RIGHT);
+            R.gv      = uiCol(pg, x0 + 358, 0, 30, &lv_font_montserrat_12, C_PURPLE, LV_TEXT_ALIGN_CENTER);
+            uiVisibile(R.bar, false);
         }
     }
 }
@@ -477,21 +487,26 @@ static void aggiornaRis(bool forza)
     uiSetText(s_risTitolo, buf);
 
     const uint8_t perCol = d.nRis > 2 * 11 ? CLASS_RIGHE : 11;
+    const lv_coord_t rh = altezzaRiga(perCol);
     for (uint8_t col = 0; col < 2; ++col) {
         for (uint8_t r = 0; r < CLASS_RIGHE; ++r) {
             RigaRis &R = s_ris[col * CLASS_RIGHE + r];
+            const lv_coord_t y = CLASS_Y0 + r * rh;
+            lv_obj_set_y(R.pos, y);       lv_obj_set_y(R.bar, y + 1);   lv_obj_set_y(R.cod, y);
+            lv_obj_set_y(R.nome, y + 3);  lv_obj_set_y(R.tempo, y + 1); lv_obj_set_y(R.griglia, y + 3);
+            lv_obj_set_y(R.punti, y + 1); lv_obj_set_y(R.gv, y + 3);
             const uint8_t k = col * perCol + r;
             if (r >= perCol || k >= d.nRis) {
                 uiSetText(R.pos, ""); uiSetText(R.cod, ""); uiSetText(R.nome, ""); uiSetText(R.tempo, "");
                 uiSetText(R.griglia, ""); uiSetText(R.punti, ""); uiSetText(R.gv, "");
-                lv_obj_add_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
+                uiVisibile(R.bar, false);
                 continue;
             }
             const F1Risultato &x = d.ris[k];
             snprintf(buf, sizeof(buf), "%u", x.pos);
             uiSetText(R.pos, buf);
-            lv_obj_remove_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_style_bg_color(R.bar, lv_color_hex(x.colore), 0);
+            uiVisibile(R.bar, true);
+            uiSetBg(R.bar, lv_color_hex(x.colore));
             uiSetText(R.cod, x.codice);
             uiSetText(R.nome, x.cognome);
             uiSetText(R.tempo, x.tempo);
@@ -519,9 +534,9 @@ static void aggiornaRis(bool forza)
  * ========================================================================= */
 #define MAPPA_X   UI_PAD
 #define MAPPA_Y   UI_PAD
-#define MAPPA_W   700
+#define MAPPA_W   540
 #define MAPPA_H   UI_INNER_H
-#define MAPPA_MARGINE 30
+#define MAPPA_MARGINE 22
 #define ELENCO_X  (UI_PAD + MAPPA_W + 8)
 #define ELENCO_W  (UI_INNER_W - MAPPA_W - 8)
 #define ELENCO_RIGHE 22
@@ -568,14 +583,14 @@ static bool pilotaNascosto(const char *num)
 static void salvaNascosti()
 {
     Preferences p;
-    if (p.begin("sport_p4", false)) { p.putBytes("f1nascosti", s_nascosti, sizeof(s_nascosti)); p.end(); }
+    if (p.begin("f1desk", false)) { p.putBytes("f1nascosti", s_nascosti, sizeof(s_nascosti)); p.end(); }
 }
 
 static void caricaNascosti()
 {
     memset(s_nascosti, 0, sizeof(s_nascosti));
     Preferences p;
-    if (p.begin("sport_p4", true)) {
+    if (p.begin("f1desk", true)) {
         if (p.isKey("f1nascosti")) p.getBytes("f1nascosti", s_nascosti, sizeof(s_nascosti));
         p.end();
     }
@@ -669,24 +684,24 @@ static void creaMappa(lv_obj_t *pg)
 
     s_linea = lv_line_create(s_mappa);
     lv_obj_set_pos(s_linea, 0, 0);
-    lv_obj_set_style_line_width(s_linea, 7, 0);
+    lv_obj_set_style_line_width(s_linea, 6, 0);
     lv_obj_set_style_line_color(s_linea, lv_color_hex(0x3A4250), 0);
     lv_obj_set_style_line_rounded(s_linea, true, 0);
 
     /* finish line: white notch on the first point */
     s_traguardo = uiBox(s_mappa, 0, 0, 12, 12, C_TEXT);
     lv_obj_set_style_radius(s_traguardo, 2, 0);
-    lv_obj_add_flag(s_traguardo, LV_OBJ_FLAG_HIDDEN);
+    uiVisibile(s_traguardo, false);
 
     for (uint8_t i = 0; i < 24; ++i) {
-        lv_obj_t *d = uiBox(s_mappa, 0, 0, 14, 14, C_MUTED);
+        lv_obj_t *d = uiBox(s_mappa, 0, 0, 12, 12, C_MUTED);
         lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_border_color(d, C_BG, 0);
         lv_obj_set_style_border_width(d, 2, 0);
-        lv_obj_add_flag(d, LV_OBJ_FLAG_HIDDEN);
+        uiVisibile(d, false);
         s_dot[i] = d;
         lv_obj_t *l = uiLabel(s_mappa, "", &lv_font_montserrat_12, C_TEXT);
-        lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
+        uiVisibile(l, false);
         s_dotLbl[i] = l;
     }
 
@@ -694,23 +709,23 @@ static void creaMappa(lv_obj_t *pg)
 
     caricaNascosti();
     lv_obj_t *el = uiCard(pg, ELENCO_X, MAPPA_Y, ELENCO_W, MAPPA_H);
-    s_elTit = uiCol(el, 0, 3, 120, &lv_font_montserrat_12, C_MUTED, LV_TEXT_ALIGN_LEFT);
-    bottoncino(el, ELENCO_W - 16 - 152, 64, "ALL", false);
-    bottoncino(el, ELENCO_W - 16 - 82, 82, "NONE", true);
+    s_elTit = uiCol(el, 0, 3, 100, &lv_font_montserrat_12, C_MUTED, LV_TEXT_ALIGN_LEFT);
+    bottoncino(el, ELENCO_W - 16 - 104, 46, "ALL", false);
+    bottoncino(el, ELENCO_W - 16 - 54, 54, "NONE", true);
     for (uint8_t r = 0; r < ELENCO_RIGHE; ++r) {
         RigaElenco &R = s_el[r];
-        const lv_coord_t y = 28 + r * 18;
-        R.pos   = uiCol(el, 0,   y, 24, &lv_font_montserrat_14, C_TEXT,  LV_TEXT_ALIGN_RIGHT);
-        R.bar   = uiBox(el, 30,  y + 2, 4, 14, C_MUTED);
-        R.tla   = uiCol(el, 40,  y, 50, &lv_font_montserrat_14, C_TEXT,  LV_TEXT_ALIGN_LEFT);
-        R.gomma = uiCol(el, 92,  y, 40, &lv_font_montserrat_14, C_MUTED, LV_TEXT_ALIGN_LEFT);
-        R.gap   = uiCol(el, 132, y, ELENCO_W - 16 - 132, &lv_font_montserrat_14, C_MUTED, LV_TEXT_ALIGN_RIGHT);
-        lv_obj_add_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
+        const lv_coord_t y = 24 + r * 14;
+        R.pos   = uiCol(el, 0,   y, 22, &lv_font_montserrat_12, C_TEXT,  LV_TEXT_ALIGN_RIGHT);
+        R.bar   = uiBox(el, 26,  y + 2, 4, 11, C_MUTED);
+        R.tla   = uiCol(el, 34,  y, 40, &lv_font_montserrat_12, C_TEXT,  LV_TEXT_ALIGN_LEFT);
+        R.gomma = uiCol(el, 76,  y, 20, &lv_font_montserrat_12, C_MUTED, LV_TEXT_ALIGN_LEFT);
+        R.gap   = uiCol(el, 98,  y, ELENCO_W - 16 - 98, &lv_font_montserrat_12, C_MUTED, LV_TEXT_ALIGN_RIGHT);
+        uiVisibile(R.bar, false);
         /* transparent area over the row: tap = show/hide on the map */
         R.tocco = lv_obj_create(el);
         lv_obj_remove_style_all(R.tocco);
         lv_obj_set_pos(R.tocco, 0, y - 1);
-        lv_obj_set_size(R.tocco, ELENCO_W - 16, 18);
+        lv_obj_set_size(R.tocco, ELENCO_W - 16, 14);
         lv_obj_add_flag(R.tocco, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(R.tocco, rigaPilotaCb, LV_EVENT_CLICKED, (void *)(uintptr_t)r);
     }
@@ -778,12 +793,12 @@ static void aggiornaMappa(bool forza)
             }
             s_pts[n++] = s_pts[0];                         /* closes the lap */
             lv_line_set_points(s_linea, s_pts, n);
-            lv_obj_remove_flag(s_linea, LV_OBJ_FLAG_HIDDEN);
+            uiVisibile(s_linea, true);
             lv_obj_set_pos(s_traguardo, (int32_t)s_pts[0].x - 6, (int32_t)s_pts[0].y - 6);
-            lv_obj_remove_flag(s_traguardo, LV_OBJ_FLAG_HIDDEN);
+            uiVisibile(s_traguardo, true);
         } else {
-            lv_obj_add_flag(s_linea, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(s_traguardo, LV_OBJ_FLAG_HIDDEN);
+            uiVisibile(s_linea, false);
+            uiVisibile(s_traguardo, false);
         }
     }
 
@@ -823,19 +838,28 @@ static void aggiornaMappa(bool forza)
             }
         }
         if (!mostra) {
-            lv_obj_add_flag(s_dot[i], LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(s_dotLbl[i], LV_OBJ_FLAG_HIDDEN);
+            uiVisibile(s_dot[i], false);
+            uiVisibile(s_dotLbl[i], false);
             continue;
         }
         visibili++;
-        lv_obj_set_pos(s_dot[i], px - 7, py - 7);
-        lv_obj_set_style_bg_color(s_dot[i], lv_color_hex(s_auto[i].colore), 0);
-        lv_obj_remove_flag(s_dot[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_pos(s_dot[i], px - 6, py - 6);
+        uiSetBg(s_dot[i], lv_color_hex(s_auto[i].colore));
+        uiVisibile(s_dot[i], true);
         uiSetText(s_dotLbl[i], s_auto[i].tla);
-        lv_obj_set_pos(s_dotLbl[i], px + 9, py - 18);
-        lv_obj_remove_flag(s_dotLbl[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_pos(s_dotLbl[i], px + 7, py - 16);
+        uiVisibile(s_dotLbl[i], true);
     }
-    if (s_nAuto > 0) { lv_obj_move_foreground(s_dot[0]); lv_obj_move_foreground(s_dotLbl[0]); }
+    /* leader on top: moving an object redraws its whole parent (the map),
+     * so only do it when the leader is not already the topmost dot */
+    if (s_nAuto > 0 && !lv_obj_has_flag(s_dot[0], LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_t *par = lv_obj_get_parent(s_dot[0]);
+        const int32_t ultimo = (int32_t)lv_obj_get_child_count(par) - 1;
+        if (lv_obj_get_index(s_dotLbl[0]) != ultimo) {
+            lv_obj_move_foreground(s_dot[0]);
+            lv_obj_move_foreground(s_dotLbl[0]);
+        }
+    }
 
     char buf[128];
     if (!s_tCompleta)             snprintf(buf, sizeof(buf), "%s", "Circuit outline on its way (MultiViewer)...");
@@ -845,19 +869,19 @@ static void aggiornaMappa(bool forza)
     uiSetText(s_mappaInfo, buf);
 
     if (!nuoviDati && !forza) return;
-    uiSetText(s_elTit, "TAP TO SELECT");
+    uiSetText(s_elTit, "TAP: SHOW/HIDE");
     for (uint8_t r = 0; r < ELENCO_RIGHE; ++r) {
         RigaElenco &R = s_el[r];
         if (r >= s_nAuto) {
             uiSetText(R.pos, ""); uiSetText(R.tla, ""); uiSetText(R.gomma, ""); uiSetText(R.gap, "");
-            lv_obj_add_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
+            uiVisibile(R.bar, false);
             continue;
         }
         const PuntoAuto &a = s_auto[r];
         snprintf(buf, sizeof(buf), "%u", a.pos);
         uiSetText(R.pos, a.pos ? buf : "-");
-        lv_obj_remove_flag(R.bar, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_bg_color(R.bar, lv_color_hex(a.colore), 0);
+        uiVisibile(R.bar, true);
+        uiSetBg(R.bar, lv_color_hex(a.colore));
         uiSetText(R.tla, a.tla);
         if (a.gomma) { snprintf(buf, sizeof(buf), "%c", a.gomma); uiSetText(R.gomma, buf); uiSetColor(R.gomma, uiColoreGomma(a.gomma)); }
         else uiSetText(R.gomma, "");

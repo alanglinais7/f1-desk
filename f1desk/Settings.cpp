@@ -6,7 +6,7 @@
 #include "BoardLvgl.h"
 
 static Impostazioni g_imp = {
-    AUDIO_VOLUME, 100, (uint16_t)(SCREEN_TIMEOUT_MS / 60000), true, true, true, true, 0x3F,
+    0, 100, (uint16_t)(SCREEN_TIMEOUT_MS / 60000), true, true, true, true, 0x3F,
 };
 
 Impostazioni &imp() { return g_imp; }
