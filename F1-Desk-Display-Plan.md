@@ -7,6 +7,38 @@ A small touchscreen that sits on a desk and shows F1 standings, the next race co
 
 We own the software and can change anything in it. The only things we can't change are the hardware we can get in time and the calendar.
 
+## Status: December 16, 2026
+
+**Software is done** and running on the board as v1.0.2, the same version as the latest
+[GitHub release](https://github.com/alanglinais7/f1-desk/releases). Code: [alanglinais7/f1-desk](https://github.com/alanglinais7/f1-desk).
+
+**Board bought:** Waveshare **ESP32-S3-Touch-LCD-7** (7", 800x480, Amazon, $49.91), not the 4.3"
+or the P4 7B. It needs the same software port as the 4.3 but has a bigger screen. Its UART switch must stay on **UART1**.
+
+### Done
+
+- [x] Ported to the board: display, touch, backlight, Wi-Fi, memory tuning, no flicker
+- [x] NEXT: countdown to the next session, schedule in local time, Max's season card
+- [x] Off-season fallbacks: testing (Feb 24-27) and Bahrain (Mar 12-14) dates, last season's standings, data cached
+- [x] Max highlighted on every list and on the map
+- [x] REPLAYS: Max's five 2026 wins played through LIVE and MAP (1x/4x/16x, last 5 laps); Abu Dhabi loops by default
+- [x] On-screen setup: Wi-Fi with keyboard, time zone, 12/24-hour clock, night mode, update check, reset
+- [x] Updates from GitHub releases with automatic rollback; `tools/release.sh` publishes them (cached build)
+- [x] Football and audio removed
+
+### Left
+
+- [ ] **Case:** the Printables case in this plan is for the 4.3" and won't fit. Find one for the
+      ESP32-S3-Touch-LCD-7 (search Printables and MakerWorld) and get it printed by Dec 23, or use a stand/frame
+- [ ] **Watch the next over-the-air update:** the fix for the first attempt's watchdog restart was flashed by USB, not yet tested over the air
+- [ ] **Check night mode:** screen off 11 PM to 7 AM, any tap wakes it for a minute
+- [ ] **Leave it running for several hours** (replay looping) and check for crashes
+- [ ] **Dec 24, before wrapping:** Setup > Reset, so it forgets this Wi-Fi and starts on the setup screen for him
+- [ ] Optional: LEGO RB20, USB-C data cable and a 5V/2A adapter in the box
+- [ ] **Feb 24-27:** first real live-timing test during pre-season testing; fix by GitHub release if needed
+
+The plan below is the one from December 14, kept for reference. Some of it was overtaken by the board choice above.
+
 ## What he gets on Christmas
 
 - Countdown to pre-season testing (February 24-27, Bahrain), then to the Bahrain GP (March 12-14)
@@ -229,4 +261,4 @@ None of this has been compiled or tested on a board yet. The plan is based on re
 
 ## Gift card note
 
-> This is a live F1 display. Plug it in and follow the setup on screen (it needs a 2.4GHz Wi-Fi network). Until the season starts, it replays Max's 2026 wins and counts down to testing. It updates itself, and the code is yours to hack on: [repo link]
+> This is a live F1 display. Plug it in and follow the setup on screen (it needs a 2.4GHz Wi-Fi network). Until the season starts, it replays Max's 2026 wins and counts down to testing. It updates itself, and the code is yours to hack on: github.com/alanglinais7/f1-desk
