@@ -3,7 +3,9 @@
 #include <HTTPUpdate.h>
 #include <NetworkClientSecure.h>
 #include "AppConfig.h"
+#include "BoardLvgl.h"
 #include "Clients.h"
+#include "Ui.h"
 #include "Notify.h"
 #include "esp_ota_ops.h"
 
@@ -49,6 +51,28 @@ static long numeroVersione(const char *v)
     return a * 10000 + b * 100 + c;
 }
 
+/* full-screen notice while installing: writing flash makes the screen glitch,
+ * so say clearly what is happening and not to unplug */
+static void avvisoAggiornamento(const char *versione)
+{
+    if (!lvglLock(2000)) return;
+    lv_obj_t *p = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(p, UI_W, UI_H);
+    lv_obj_set_style_bg_color(p, C_BG, 0);
+    lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(p, 0, 0);
+    lv_obj_set_style_radius(p, 0, 0);
+    lv_obj_t *l = lv_label_create(p);
+    lv_label_set_text_fmt(l, LV_SYMBOL_DOWNLOAD "  Updating to v%s\n\nDon't unplug the display.\n"
+                             "It restarts by itself in a minute or two.", versione);
+    lv_obj_set_style_text_font(l, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(l, C_TEXT, 0);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(l);
+    lvglUnlock();
+    vTaskDelay(pdMS_TO_TICKS(500));      /* let it be drawn before flash writes start */
+}
+
 static void controlla()
 {
     stato("Checking GitHub for updates...");
@@ -70,19 +94,23 @@ static void controlla()
     }
 
     stato("Installing v%s...", body.c_str());
-    notifica(NOT_INFO, SND_COUNT, "Updating to v%s - the screen will restart in a minute or two", body.c_str());
-    vTaskDelay(pdMS_TO_TICKS(1500));
-
     if (!reteLock(120000)) { stato("Network busy, will retry"); return; }
+    avvisoAggiornamento(body.c_str());
+
     NetworkClientSecure tls;
     tls.setInsecure();
     httpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
     httpUpdate.rebootOnUpdate(true);
+    /* the download loop inside httpUpdate never yields on a slow link: take
+     * core 0's idle task off the watchdog for the length of the update */
+    disableCore0WDT();
     const t_httpUpdate_return r = httpUpdate.update(tls, OTA_BIN_URL);
+    enableCore0WDT();
     reteUnlock();
     if (r == HTTP_UPDATE_FAILED) {
         stato("Update failed: %s", httpUpdate.getLastErrorString().c_str());
         notifica(NOT_INFO, SND_COUNT, "Update failed, still on v" FW_VERSION);
+        ESP.restart();                   /* clears the notice and starts clean */
     } else if (r == HTTP_UPDATE_NO_UPDATES) {
         stato("Up to date (v" FW_VERSION ")");
     }
