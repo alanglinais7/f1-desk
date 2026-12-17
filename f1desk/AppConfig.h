@@ -24,7 +24,7 @@ static constexpr char WIFI_PASSWORD[] = "YOUR_PASSWORD";
 
 /* Firmware version: compared with the latest GitHub release (Ota.cpp).
  * Bump it for every release; tag the release "v" + this. */
-#define FW_VERSION "1.0.0"
+#define FW_VERSION "1.0.1"
 static constexpr char OTA_VERSION_URL[] = "https://github.com/alanglinais7/f1-desk/releases/latest/download/version.txt";
 static constexpr char OTA_BIN_URL[]     = "https://github.com/alanglinais7/f1-desk/releases/latest/download/f1desk.bin";
 
