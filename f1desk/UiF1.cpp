@@ -30,8 +30,17 @@ lv_color_t uiColoreGomma(char g)
 #define LIVE_COL_STEP   396
 
 struct RigaLive {
-    lv_obj_t *pos, *bar, *tla, *nome, *gomma, *freccia, *v1, *v2, *tag;
+    lv_obj_t *sfondo, *pos, *bar, *tla, *nome, *gomma, *freccia, *v1, *v2, *tag;
 };
+
+/* background band behind Max's row (created first, so it sits behind the text) */
+static lv_obj_t *bandaMax(lv_obj_t *pg, lv_coord_t x, lv_coord_t w, lv_coord_t h)
+{
+    lv_obj_t *b = uiBox(pg, x, 0, w, h, C_MAX_BG);
+    lv_obj_set_style_radius(b, 4, 0);
+    uiVisibile(b, false);
+    return b;
+}
 
 static RigaLive  s_live[LIVE_RIGHE * 2];
 static lv_obj_t *s_liveTitolo = nullptr;
@@ -44,6 +53,7 @@ static lv_obj_t *s_lblStato   = nullptr;
 static lv_obj_t *s_liveVuoto  = nullptr;
 static lv_obj_t *s_intest[2][2] = { { nullptr } };
 static uint32_t  s_liveVer = 0xFFFFFFFF;
+static const F1Live *s_liveSrc = nullptr;     /* live feed or replay: redraw on a switch */
 
 /* local copy so the lock is not held while drawing */
 static F1Live *s_L = nullptr;
@@ -73,6 +83,8 @@ static void creaLive(lv_obj_t *pg)
         for (uint8_t r = 0; r < LIVE_RIGHE; ++r) {
             RigaLive &R = s_live[col * LIVE_RIGHE + r];
             const lv_coord_t y = LIVE_GRIGLIA_Y + 12 + r * LIVE_RIGA_H;
+            R.sfondo  = bandaMax(pg, x0 - 4, LIVE_COL_STEP - 6, LIVE_RIGA_H - 1);
+            lv_obj_set_y(R.sfondo, y - 2);
             R.pos     = uiCol(pg, x0,       y, 24, &lv_font_montserrat_16, C_TEXT,  LV_TEXT_ALIGN_RIGHT);
             R.bar     = uiBox(pg, x0 + 28,  y + 1, 4, 17, C_MUTED);
             R.tla     = uiCol(pg, x0 + 36,  y, 42, &lv_font_montserrat_16, C_TEXT,  LV_TEXT_ALIGN_LEFT);
@@ -105,9 +117,16 @@ static void testoPista(uint8_t s, const char **txt, lv_color_t *bg, lv_color_t *
     }
 }
 
-static void testoStato(const char *st, bool connesso, const char **txt, lv_color_t *bg)
+static void testoStato(const F1Live &L, const char **txt, lv_color_t *bg)
 {
-    if (!connesso)                              { *txt = "OFFLINE"; *bg = C_CARD2; return; }
+    const char *st = L.stato;
+    if (L.replay) {
+        static const char *const V[] = { "REPLAY", "REPLAY 4x", "REPLAY 16x" };
+        *txt = L.velocita >= 16 ? V[2] : (L.velocita >= 4 ? V[1] : V[0]);
+        *bg = lv_color_hex(0x6E40C9);
+        return;
+    }
+    if (!L.connesso)                            { *txt = "OFFLINE"; *bg = C_CARD2; return; }
     if (strcmp(st, "Started") == 0)             { *txt = "LIVE";    *bg = C_F1RED; return; }
     if (strcmp(st, "Aborted") == 0)             { *txt = "STOPPED"; *bg = C_F1RED; return; }
     if (strcmp(st, "Finished") == 0 ||
@@ -136,11 +155,13 @@ static bool prossimaSessione(const F1Dati &d, char *out, size_t n)
 static void aggiornaLive(bool forza)
 {
     if (!dataLock(30)) return;
-    const bool cambiato = forza || g_f1live->versione != s_liveVer;
+    const F1Live *src = liveVisibile();
+    const bool cambiato = forza || src != s_liveSrc || src->versione != s_liveVer;
     if (cambiato) {
-        memcpy(s_L, g_f1live, sizeof(F1Live));
+        memcpy(s_L, src, sizeof(F1Live));
         memcpy(s_D, g_f1, sizeof(F1Dati));
-        s_liveVer = g_f1live->versione;
+        s_liveVer = src->versione;
+        s_liveSrc = src;
     }
     dataUnlock();
 
@@ -175,7 +196,7 @@ static void aggiornaLive(bool forza)
     uiSetText(s_lblPista, t);
     uiSetBg(s_chipPista, bg);
     uiSetColor(s_lblPista, fg);
-    testoStato(L.stato, L.connesso, &t, &bg);
+    testoStato(L, &t, &bg);
     uiSetText(s_lblStato, t);
     uiSetBg(s_chipStato, bg);
 
@@ -185,7 +206,10 @@ static void aggiornaLive(bool forza)
     }
 
     /* ---- no data: calendar of the next GP ---- */
-    if (L.n == 0) {
+    if (L.n == 0 && L.replay) {
+        uiSetText(s_liveVuoto, L.messaggio[0] ? L.messaggio : "Loading the replay...");
+        uiVisibile(s_liveVuoto, true);
+    } else if (L.n == 0) {
         String s = "No data from the live timing.\n\n";
         if (s_D->prossimoNome[0]) {
             s += s_D->prossimoNome;
@@ -218,9 +242,12 @@ static void aggiornaLive(bool forza)
             uiSetText(R.pos, ""); uiSetText(R.tla, ""); uiSetText(R.nome, ""); uiSetText(R.gomma, "");
             uiSetText(R.freccia, ""); uiSetText(R.v1, ""); uiSetText(R.v2, ""); uiSetText(R.tag, "");
             uiVisibile(R.bar, false);
+            uiVisibile(R.sfondo, false);
             continue;
         }
         const F1LivePilota &p = L.p[k];
+        const bool max = uiEMax(p.tla);
+        uiVisibile(R.sfondo, max);
         if (p.pos > 0) snprintf(buf, sizeof(buf), "%u", p.pos);
         else           snprintf(buf, sizeof(buf), "-");
         uiSetText(R.pos, buf);
@@ -269,7 +296,8 @@ static void aggiornaLive(bool forza)
             uiSetText(R.tag, "");
         }
         uiSetColor(R.pos, p.ritirato ? C_MUTED : C_TEXT);
-        uiSetColor(R.tla, p.ritirato ? C_MUTED : C_TEXT);
+        uiSetColor(R.tla, p.ritirato ? C_MUTED : (max ? C_MAX : C_TEXT));
+        uiSetColor(R.nome, max ? C_MAX : C_MUTED);
     }
 }
 
@@ -284,7 +312,7 @@ static void aggiornaLive(bool forza)
 static lv_coord_t altezzaRiga(uint8_t perCol) { return perCol > 11 ? 24 : 29; }
 
 struct RigaPilota {
-    lv_obj_t *pos, *bar, *cod, *nome, *team, *punti, *vitt;
+    lv_obj_t *sfondo, *pos, *bar, *cod, *nome, *team, *punti, *vitt;
 };
 static RigaPilota s_piloti[CLASS_RIGHE * 2];
 static lv_obj_t  *s_pilotiTitolo = nullptr;
@@ -297,6 +325,7 @@ static void creaPiloti(lv_obj_t *pg)
         const lv_coord_t x0 = UI_PAD + col * CLASS_COL_STEP;
         for (uint8_t r = 0; r < CLASS_RIGHE; ++r) {
             RigaPilota &R = s_piloti[col * CLASS_RIGHE + r];
+            R.sfondo = bandaMax(pg, x0 - 4, CLASS_COL_STEP - 6, 24);
             R.pos   = uiCol(pg, x0,       0, 28,  &lv_font_montserrat_16, C_TEXT,   LV_TEXT_ALIGN_RIGHT);
             R.bar   = uiBox(pg, x0 + 32,  0, 4, 18, C_MUTED);
             R.cod   = uiCol(pg, x0 + 40,  0, 44,  &lv_font_montserrat_16, C_TEXT,   LV_TEXT_ALIGN_LEFT);
@@ -335,6 +364,8 @@ static void aggiornaPiloti(bool forza)
         for (uint8_t r = 0; r < CLASS_RIGHE; ++r) {
             RigaPilota &R = s_piloti[col * CLASS_RIGHE + r];
             const lv_coord_t y = CLASS_Y0 + r * rh;
+            lv_obj_set_y(R.sfondo, y - 3);
+            lv_obj_set_height(R.sfondo, rh - 1);
             lv_obj_set_y(R.pos, y);   lv_obj_set_y(R.bar, y + 1); lv_obj_set_y(R.cod, y);
             lv_obj_set_y(R.nome, y + 2); lv_obj_set_y(R.team, y + 3);
             lv_obj_set_y(R.punti, y); lv_obj_set_y(R.vitt, y + 3);
@@ -343,9 +374,14 @@ static void aggiornaPiloti(bool forza)
                 uiSetText(R.pos, ""); uiSetText(R.cod, ""); uiSetText(R.nome, "");
                 uiSetText(R.team, ""); uiSetText(R.punti, ""); uiSetText(R.vitt, "");
                 uiVisibile(R.bar, false);
+                uiVisibile(R.sfondo, false);
                 continue;
             }
             const F1PilotaClass &p = d.piloti[k];
+            const bool max = uiEMax(p.codice);
+            uiVisibile(R.sfondo, max);
+            uiSetColor(R.cod, max ? C_MAX : C_TEXT);
+            uiSetColor(R.nome, max ? C_MAX : C_TEXT);
             snprintf(buf, sizeof(buf), "%u", p.pos);
             uiSetText(R.pos, buf);
             uiVisibile(R.bar, true);
@@ -366,7 +402,7 @@ static void aggiornaPiloti(bool forza)
  *  CONSTRUCTORS
  * ========================================================================= */
 struct RigaTeam {
-    lv_obj_t *pos, *bar, *nome, *barra, *punti, *vitt;
+    lv_obj_t *sfondo, *pos, *bar, *nome, *barra, *punti, *vitt;
 };
 static RigaTeam  s_team[12];
 static lv_obj_t *s_teamTitolo = nullptr;
@@ -379,6 +415,8 @@ static void creaTeam(lv_obj_t *pg)
         RigaTeam &R = s_team[r];
         const lv_coord_t y = 32 + r * 26;
         const lv_coord_t x0 = UI_PAD;
+        R.sfondo = bandaMax(pg, x0 - 4, UI_INNER_W + 4, 25);
+        lv_obj_set_y(R.sfondo, y - 3);
         R.pos  = uiCol(pg, x0, y, 28, &lv_font_montserrat_16, C_TEXT, LV_TEXT_ALIGN_RIGHT);
         R.bar  = uiBox(pg, x0 + 34, y + 1, 5, 18, C_MUTED);
         R.nome = uiCol(pg, x0 + 46, y, 196, &lv_font_montserrat_16, C_TEXT, LV_TEXT_ALIGN_LEFT);
@@ -418,9 +456,17 @@ static void aggiornaTeam(bool forza)
             uiSetText(R.pos, ""); uiSetText(R.nome, ""); uiSetText(R.punti, ""); uiSetText(R.vitt, "");
             uiVisibile(R.bar, false);
             uiVisibile(R.barra, false);
+            uiVisibile(R.sfondo, false);
             continue;
         }
         const F1TeamClass &t = d.team[r];
+        /* Max's team: the team of his row in the drivers' standings */
+        bool squadraMax = false;
+        for (uint8_t i = 0; i < d.nPiloti; ++i) {
+            if (uiEMax(d.piloti[i].codice) && strcmp(d.piloti[i].team, t.nome) == 0) squadraMax = true;
+        }
+        uiVisibile(R.sfondo, squadraMax);
+        uiSetColor(R.nome, squadraMax ? C_MAX : C_TEXT);
         snprintf(buf, sizeof(buf), "%u", t.pos);
         uiSetText(R.pos, buf);
         uiVisibile(R.bar, true);
@@ -441,7 +487,7 @@ static void aggiornaTeam(bool forza)
  *  LAST RACE
  * ========================================================================= */
 struct RigaRis {
-    lv_obj_t *pos, *bar, *cod, *nome, *tempo, *griglia, *punti, *gv;
+    lv_obj_t *sfondo, *pos, *bar, *cod, *nome, *tempo, *griglia, *punti, *gv;
 };
 static RigaRis   s_ris[CLASS_RIGHE * 2];
 static lv_obj_t *s_risTitolo = nullptr;
@@ -454,6 +500,7 @@ static void creaRis(lv_obj_t *pg)
         const lv_coord_t x0 = UI_PAD + col * CLASS_COL_STEP;
         for (uint8_t r = 0; r < CLASS_RIGHE; ++r) {
             RigaRis &R = s_ris[col * CLASS_RIGHE + r];
+            R.sfondo  = bandaMax(pg, x0 - 4, CLASS_COL_STEP - 6, 24);
             R.pos     = uiCol(pg, x0,       0, 26, &lv_font_montserrat_16, C_TEXT,   LV_TEXT_ALIGN_RIGHT);
             R.bar     = uiBox(pg, x0 + 30,  0, 4, 18, C_MUTED);
             R.cod     = uiCol(pg, x0 + 38,  0, 44, &lv_font_montserrat_16, C_TEXT,   LV_TEXT_ALIGN_LEFT);
@@ -492,6 +539,8 @@ static void aggiornaRis(bool forza)
         for (uint8_t r = 0; r < CLASS_RIGHE; ++r) {
             RigaRis &R = s_ris[col * CLASS_RIGHE + r];
             const lv_coord_t y = CLASS_Y0 + r * rh;
+            lv_obj_set_y(R.sfondo, y - 3);
+            lv_obj_set_height(R.sfondo, rh - 1);
             lv_obj_set_y(R.pos, y);       lv_obj_set_y(R.bar, y + 1);   lv_obj_set_y(R.cod, y);
             lv_obj_set_y(R.nome, y + 3);  lv_obj_set_y(R.tempo, y + 1); lv_obj_set_y(R.griglia, y + 3);
             lv_obj_set_y(R.punti, y + 1); lv_obj_set_y(R.gv, y + 3);
@@ -500,9 +549,14 @@ static void aggiornaRis(bool forza)
                 uiSetText(R.pos, ""); uiSetText(R.cod, ""); uiSetText(R.nome, ""); uiSetText(R.tempo, "");
                 uiSetText(R.griglia, ""); uiSetText(R.punti, ""); uiSetText(R.gv, "");
                 uiVisibile(R.bar, false);
+                uiVisibile(R.sfondo, false);
                 continue;
             }
             const F1Risultato &x = d.ris[k];
+            const bool max = uiEMax(x.codice);
+            uiVisibile(R.sfondo, max);
+            uiSetColor(R.cod, max ? C_MAX : C_TEXT);
+            uiSetColor(R.nome, max ? C_MAX : C_MUTED);
             snprintf(buf, sizeof(buf), "%u", x.pos);
             uiSetText(R.pos, buf);
             uiVisibile(R.bar, true);
@@ -564,6 +618,7 @@ static uint16_t   s_tn = 0, s_tGiro = 1;
 static bool       s_tCompleta = false, s_tTempi = false;
 static uint32_t   s_trkVer = 0xFFFFFFFF;
 static uint32_t   s_mapLiveVer = 0xFFFFFFFF;
+static const F1Live *s_mapSrc = nullptr;
 static PuntoAuto  s_auto[24];
 static uint8_t    s_nAuto = 0;
 static bool       s_sessioneAttiva = false, s_gara = false;
@@ -747,8 +802,10 @@ static void aggiornaMappa(bool forza)
         s_trkVer = g_trk->versione;
         nuovaSagoma = true;
     }
-    if (forza || nuovaSagoma || g_f1live->versione != s_mapLiveVer) {
-        const F1Live &L = *g_f1live;
+    const F1Live *src = liveVisibile();
+    if (forza || nuovaSagoma || src != s_mapSrc || src->versione != s_mapLiveVer) {
+        const F1Live &L = *src;
+        s_mapSrc = src;
         s_gara = strcmp(L.tipo, "Race") == 0;
         s_sessioneAttiva = L.connesso && strcmp(L.stato, "Started") == 0;
         s_nAuto = L.n;
@@ -768,7 +825,8 @@ static void aggiornaMappa(bool forza)
             if (s_gara) snprintf(a.gap, sizeof(a.gap), "%s", p.pos == 1 ? "LEADER" : p.intervallo);
             else        snprintf(a.gap, sizeof(a.gap), "%s", p.migliore);
         }
-        if (L.meeting[0]) snprintf(s_sessione, sizeof(s_sessione), "%s - %s", L.meeting, L.sessione);
+        if (L.meeting[0]) snprintf(s_sessione, sizeof(s_sessione), "%s%s - %s", L.replay ? "REPLAY  " : "",
+                                   L.meeting, L.sessione);
         else s_sessione[0] = 0;
         s_mapLiveVer = L.versione;
         nuoviDati = true;
@@ -843,21 +901,30 @@ static void aggiornaMappa(bool forza)
             continue;
         }
         visibili++;
-        lv_obj_set_pos(s_dot[i], px - 6, py - 6);
+        /* Max: bigger dot with a gold ring and a gold label */
+        const bool max = uiEMax(s_auto[i].tla);
+        const lv_coord_t r = max ? 9 : 6;
+        if (lv_obj_get_width(s_dot[i]) != 2 * r) {
+            lv_obj_set_size(s_dot[i], 2 * r, 2 * r);
+            lv_obj_set_style_border_color(s_dot[i], max ? C_MAX : C_BG, 0);
+            uiSetColor(s_dotLbl[i], max ? C_MAX : C_TEXT);
+        }
+        lv_obj_set_pos(s_dot[i], px - r, py - r);
         uiSetBg(s_dot[i], lv_color_hex(s_auto[i].colore));
         uiVisibile(s_dot[i], true);
         uiSetText(s_dotLbl[i], s_auto[i].tla);
         lv_obj_set_pos(s_dotLbl[i], px + 7, py - 16);
         uiVisibile(s_dotLbl[i], true);
     }
-    /* leader on top: moving an object redraws its whole parent (the map),
-     * so only do it when the leader is not already the topmost dot */
-    if (s_nAuto > 0 && !lv_obj_has_flag(s_dot[0], LV_OBJ_FLAG_HIDDEN)) {
-        lv_obj_t *par = lv_obj_get_parent(s_dot[0]);
+    /* Max on top: moving an object redraws its whole parent (the map),
+     * so only do it when his dot is not already the topmost one */
+    for (uint8_t i = 0; i < s_nAuto && i < 24; ++i) {
+        if (!uiEMax(s_auto[i].tla) || lv_obj_has_flag(s_dot[i], LV_OBJ_FLAG_HIDDEN)) continue;
+        lv_obj_t *par = lv_obj_get_parent(s_dot[i]);
         const int32_t ultimo = (int32_t)lv_obj_get_child_count(par) - 1;
-        if (lv_obj_get_index(s_dotLbl[0]) != ultimo) {
-            lv_obj_move_foreground(s_dot[0]);
-            lv_obj_move_foreground(s_dotLbl[0]);
+        if (lv_obj_get_index(s_dotLbl[i]) != ultimo) {
+            lv_obj_move_foreground(s_dot[i]);
+            lv_obj_move_foreground(s_dotLbl[i]);
         }
     }
 
@@ -883,6 +950,7 @@ static void aggiornaMappa(bool forza)
         uiVisibile(R.bar, true);
         uiSetBg(R.bar, lv_color_hex(a.colore));
         uiSetText(R.tla, a.tla);
+        uiSetColor(R.tla, uiEMax(a.tla) ? C_MAX : C_TEXT);
         if (a.gomma) { snprintf(buf, sizeof(buf), "%c", a.gomma); uiSetText(R.gomma, buf); uiSetColor(R.gomma, uiColoreGomma(a.gomma)); }
         else uiSetText(R.gomma, "");
         uiSetText(R.gap, a.gap);
@@ -912,23 +980,23 @@ void uiF1Create(lv_obj_t *pagine[UI_F1_PAGINE])
 {
     s_L = static_cast<F1Live *>(heap_caps_calloc(1, sizeof(F1Live), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     s_D = static_cast<F1Dati *>(heap_caps_calloc(1, sizeof(F1Dati), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    creaLive(pagine[0]);
-    creaMappa(pagine[1]);
+    creaLive(pagine[PAG_LIVE]);
+    creaMappa(pagine[PAG_MAP]);
     lv_timer_create(timerMappa, 300, nullptr);
-    creaPiloti(pagine[2]);
-    creaTeam(pagine[3]);
-    creaRis(pagine[4]);
+    creaPiloti(pagine[PAG_DRIVERS]);
+    creaTeam(pagine[PAG_TEAMS]);
+    creaRis(pagine[PAG_RESULT]);
 }
 
 void uiF1Update(uint8_t pagina, bool forza)
 {
     if (s_L == nullptr || s_D == nullptr) return;
     switch (pagina) {
-        case 0: aggiornaLive(forza);   break;
-        case 1: aggiornaMappa(forza);  break;
-        case 2: aggiornaPiloti(forza); break;
-        case 3: aggiornaTeam(forza);   break;
-        case 4: aggiornaRis(forza);    break;
+        case PAG_LIVE:    aggiornaLive(forza);   break;
+        case PAG_MAP:     aggiornaMappa(forza);  break;
+        case PAG_DRIVERS: aggiornaPiloti(forza); break;
+        case PAG_TEAMS:   aggiornaTeam(forza);   break;
+        case PAG_RESULT:  aggiornaRis(forza);    break;
         default: break;
     }
 }
@@ -940,16 +1008,28 @@ void uiF1Stato(char *out, size_t n)
     char sess[80] = "";
     char prossima[128] = "";
     uint8_t giro = 0, tot = 0;
+    bool replay = false;
+    uint8_t vel = 1;
     if (dataLock(20)) {
-        live = strcmp(g_f1live->stato, "Started") == 0;
+        live = g_f1live->connesso && strcmp(g_f1live->stato, "Started") == 0;
         connesso = g_f1live->connesso;
         snprintf(sess, sizeof(sess), "%s - %s", g_f1live->meeting, g_f1live->sessione);
         giro = g_f1live->giro;
         tot = g_f1live->giriTot;
+        if (!live && replayInCorso() && g_replay->n > 0) {
+            replay = true;
+            snprintf(sess, sizeof(sess), "%s", g_replay->meeting);
+            giro = g_replay->giro;
+            tot = g_replay->giriTot;
+            vel = g_replay->velocita;
+        }
         prossimaSessione(*g_f1, prossima, sizeof(prossima));
         dataUnlock();
     }
-    if (live) {
+    if (replay) {
+        snprintf(out, n, "REPLAY:  %s   lap %u/%u%s   -   %s", sess, giro, tot,
+                 vel >= 16 ? "  (16x)" : (vel >= 4 ? "  (4x)" : ""), prossima[0] ? prossima : "");
+    } else if (live) {
         if (tot > 0) snprintf(out, n, "LIVE:  %s   lap %u/%u", sess, giro, tot);
         else         snprintf(out, n, "LIVE:  %s", sess);
     } else if (prossima[0]) {

@@ -1,6 +1,5 @@
 /* ============================================================================
- *  BoardLvgl - MIPI-DSI display, GT911 touch and LVGL task
- *  Based on the sketch already validated on this board.
+ *  BoardLvgl - RGB display (ESP32-S3-Touch-LCD-7), GT911 touch and LVGL task
  * ========================================================================== */
 #pragma once
 
@@ -20,3 +19,6 @@ void        boardSetBrightness(uint8_t percent);
 uint8_t     boardGetBrightness();
 void        boardSetScreenTimeoutMs(uint32_t ms);
 uint32_t    boardGetScreenTimeoutMs();
+/* backlight off between daOra and aOra (local hours) unless touched recently */
+void        boardSetNightMode(bool on, uint8_t daOra, uint8_t aOra);
+bool        boardIsNight();

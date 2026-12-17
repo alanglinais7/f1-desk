@@ -5,6 +5,7 @@
 
 #include "BoardLvgl.h"
 #include "Notify.h"
+#include "Replay.h"
 #include "Ui.h"
 
 static lv_obj_t *g_screen    = nullptr;
@@ -16,13 +17,14 @@ static lv_obj_t *g_sub[UI_F1_PAGINE]    = { nullptr };
 static lv_obj_t *g_subLbl[UI_F1_PAGINE] = { nullptr };
 static lv_obj_t *g_pagineF1[UI_F1_PAGINE] = { nullptr };
 
-static uint8_t g_subF1 = 2;      /* start on the drivers' standings */
+static uint8_t g_subF1 = PAG_NEXT;   /* start on the countdown */
+static lv_obj_t *g_btnSetup = nullptr;
 
 #if SHOW_TOUCH_DEBUG
 static lv_obj_t *g_lblTouch = nullptr;
 #endif
 
-static const char *const SUB_F1[UI_F1_PAGINE] = { "LIVE", "MAP", "DRIVERS", "TEAMS", "LAST RACE" };
+static const char *const SUB_F1[UI_F1_PAGINE] = { "NEXT", "LIVE", "MAP", "DRIVERS", "TEAMS", "LAST RACE", "REPLAYS" };
 
 /* ---------------------------------------------------------------------------
  *  Shared helpers
@@ -132,7 +134,23 @@ static void aggiornaSchede()
 
 static void aggiornaPagina(bool forza)
 {
-    uiF1Update(g_subF1, forza);
+    switch (g_subF1) {
+        case PAG_NEXT:   uiNextUpdate(forza);   break;
+        case PAG_REPLAY: uiReplayUpdate(forza); break;
+        default:         uiF1Update(g_subF1, forza); break;
+    }
+}
+
+bool uiEMax(const char *tla) { return tla != nullptr && strcmp(tla, MAX_TLA) == 0; }
+
+void uiVaiA(uint8_t pagina)
+{
+    if (pagina >= UI_F1_PAGINE) return;
+    if (pagina != g_subF1) {
+        g_subF1 = pagina;
+        aggiornaSchede();
+    }
+    aggiornaPagina(true);
 }
 
 static void subEventCb(lv_event_t *e)
@@ -144,16 +162,19 @@ static void subEventCb(lv_event_t *e)
     aggiornaPagina(true);
 }
 
-/* LIVE tab label in red with a play symbol while a session is running */
+/* LIVE tab: red with a play symbol in a live session, purple during a replay */
 static void aggiornaIndicatoriLive()
 {
-    bool f1Live = false;
+    bool f1Live = false, replay = false;
     if (dataLock(20)) {
-        f1Live = strcmp(g_f1live->stato, "Started") == 0 || strcmp(g_f1live->stato, "Aborted") == 0;
+        f1Live = g_f1live->connesso &&
+                 (strcmp(g_f1live->stato, "Started") == 0 || strcmp(g_f1live->stato, "Aborted") == 0);
+        replay = replayInCorso();
         dataUnlock();
     }
-    uiSetText(g_subLbl[0], f1Live ? "LIVE " LV_SYMBOL_PLAY : "LIVE");
-    uiSetColor(g_subLbl[0], f1Live ? C_RED : (g_subF1 == 0 ? C_TEXT : C_MUTED));
+    const char *t = f1Live ? "LIVE " LV_SYMBOL_PLAY : (replay ? "LIVE " LV_SYMBOL_LOOP : "LIVE");
+    uiSetText(g_subLbl[PAG_LIVE], t);
+    uiSetColor(g_subLbl[PAG_LIVE], f1Live ? C_RED : (replay ? C_PURPLE : (g_subF1 == PAG_LIVE ? C_TEXT : C_MUTED)));
 }
 
 /* ---------------------------------------------------------------------------
@@ -163,8 +184,14 @@ static void aggiornaHeader()
 {
     char buf[64];
     struct tm t;
-    if (getLocalTime(&t, 5)) strftime(buf, sizeof(buf), "%a %H:%M", &t);
-    else                     snprintf(buf, sizeof(buf), "--:--");
+    if (getLocalTime(&t, 5)) {
+        char h[12];
+        fmtOra(mktime(&t), h, sizeof(h));
+        static const char *const gg[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+        snprintf(buf, sizeof(buf), "%s %s", gg[t.tm_wday % 7], h);
+    } else {
+        snprintf(buf, sizeof(buf), "--:--");
+    }
     uiSetText(g_lblOra, buf);
     uiSetText(g_lblWifi, getWifiStatusText());
 }
@@ -205,7 +232,7 @@ static void tickCb(lv_timer_t *t)
     if (notifyPrendiSveglia(&modo, &sub)) {
         const bool eraSpento = !boardIsScreenOn();
         boardResetScreenTimeout();
-        if (eraSpento && modo == 0 && sub < UI_F1_PAGINE) {
+        if (eraSpento && modo == 0 && sub < UI_F1_PAGINE && !uiSetupAperto()) {
             g_subF1 = sub;
             aggiornaSchede();
             forza = true;
@@ -230,7 +257,14 @@ static void tickCb(lv_timer_t *t)
     aggiornaHeader();
     aggiornaBanner();
     aggiornaIndicatoriLive();
+    if (uiSetupAperto()) { uiSetupUpdate(); return; }
     aggiornaPagina(forza);
+}
+
+static void setupEventCb(lv_event_t *e)
+{
+    (void)e;
+    uiSetupApri(false);
 }
 
 /* ---------------------------------------------------------------------------
@@ -282,14 +316,26 @@ void uiCreate()
     lv_obj_t *tit = uiLabel(hdr, "F1  " LV_SYMBOL_PLAY "  PIT WALL", &lv_font_montserrat_18, C_TEXT);
     lv_obj_align(tit, LV_ALIGN_LEFT_MID, 10, 0);
 
+    /* settings: WiFi, time zone, night mode, updates */
+    g_btnSetup = lv_button_create(hdr);
+    lv_obj_set_size(g_btnSetup, 44, 32);
+    lv_obj_align(g_btnSetup, LV_ALIGN_RIGHT_MID, -6, 0);
+    lv_obj_set_style_bg_color(g_btnSetup, C_CARD2, 0);
+    lv_obj_set_style_shadow_width(g_btnSetup, 0, 0);
+    lv_obj_set_style_radius(g_btnSetup, 6, 0);
+    lv_obj_set_ext_click_area(g_btnSetup, 8);
+    lv_obj_add_event_cb(g_btnSetup, setupEventCb, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *ing = uiLabel(g_btnSetup, LV_SYMBOL_SETTINGS, &lv_font_montserrat_18, C_TEXT);
+    lv_obj_center(ing);
+
     g_lblOra = uiLabel(hdr, "--:--", &lv_font_montserrat_20, C_ORANGE);
     lv_obj_align(g_lblOra, LV_ALIGN_CENTER, 0, 0);
 
     g_lblWifi = uiLabel(hdr, "starting", &lv_font_montserrat_12, C_MUTED);
-    lv_obj_set_width(g_lblWifi, 250);
+    lv_obj_set_width(g_lblWifi, 230);
     lv_label_set_long_mode(g_lblWifi, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_align(g_lblWifi, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(g_lblWifi, LV_ALIGN_RIGHT_MID, -10, 0);
+    lv_obj_align(g_lblWifi, LV_ALIGN_RIGHT_MID, -58, 0);
 #if SHOW_TOUCH_DEBUG
     g_lblTouch = uiLabel(hdr, "", &lv_font_montserrat_12, C_PURPLE);
     lv_obj_align(g_lblTouch, LV_ALIGN_CENTER, 130, 0);
@@ -308,7 +354,7 @@ void uiCreate()
     const lv_coord_t w = (UI_INNER_W - (UI_F1_PAGINE - 1) * UI_TAB_GAP) / UI_F1_PAGINE;
     for (uint8_t i = 0; i < UI_F1_PAGINE; ++i) {
         g_sub[i] = bottone(bar, UI_PAD + i * (w + UI_TAB_GAP), w, SUB_F1[i],
-                           &lv_font_montserrat_16, subEventCb, i, &g_subLbl[i]);
+                           &lv_font_montserrat_14, subEventCb, i, &g_subLbl[i]);
     }
 
     /* ---- pages ---- */
@@ -317,7 +363,10 @@ void uiCreate()
         lv_obj_add_flag(p, LV_OBJ_FLAG_HIDDEN);
         g_pagineF1[i] = p;
     }
+    uiNextCreate(g_pagineF1[PAG_NEXT]);
     uiF1Create(g_pagineF1);
+    uiReplayCreate(g_pagineF1[PAG_REPLAY]);
+    uiSetupCreate();
 
     aggiornaSchede();
     aggiornaPagina(true);

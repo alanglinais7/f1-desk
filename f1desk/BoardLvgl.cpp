@@ -6,12 +6,16 @@
  *  profile (BOARD_WAVESHARE_ESP32_S3_TOUCH_LCD_7, selected in
  *  esp_panel_board_supported_conf.h).
  *
- *  LVGL renders in DIRECT mode straight into the panel's frame buffer in PSRAM:
- *  only the areas that changed are redrawn (the S3 can't afford the original
- *  full-screen redraws), nothing is copied, and no internal RAM is used for
- *  drawing. Internal RAM is kept for WiFi and TLS, which in this core can only
- *  allocate there. If no frame buffer is available it falls back to PARTIAL
- *  mode with two small buffers.
+ *  LVGL renders in DIRECT mode into the panel's two frame buffers in PSRAM:
+ *  it draws only the areas that changed into the hidden buffer, then the two
+ *  are swapped at the end of a frame, so a redraw is never seen half done
+ *  (LVGL copies the changed areas across to keep both buffers equal). No
+ *  internal RAM is used for drawing: it is kept for WiFi and TLS, which in
+ *  this core can only allocate there. Fallbacks: one frame buffer (drawn in
+ *  place), then PARTIAL mode with two small buffers.
+ *
+ *  Night mode: the backlight (on/off only on this board) goes off between the
+ *  chosen hours, unless the screen was touched in the last minute.
  * ========================================================================== */
 #include "BoardLvgl.h"
 
@@ -42,6 +46,10 @@ static bool     g_screenOn = true;
  * settings page and the API, but any value above 0 means on */
 static volatile uint8_t  g_luminosita = 100;
 static volatile uint32_t g_timeoutMs  = SCREEN_TIMEOUT_MS;
+static volatile bool     g_notte      = false;
+static volatile uint8_t  g_notteDa    = 23;
+static volatile uint8_t  g_notteA     = 7;
+static constexpr uint32_t NOTTE_SVEGLIA_MS = 60000;   /* a tap at night: on for a minute */
 
 static constexpr uint32_t DRAW_BUF_LINES = 20;     /* 800 x 20 x 2 bytes = 32 KB each */
 
@@ -62,6 +70,7 @@ static void setScreenOn(bool on)
 }
 
 static bool g_direct = false;
+static bool g_doppio = false;
 
 /* diagnostics: redraw counts and the bounding box of redrawn areas,
  * printed every 2 s while anything is being redrawn */
@@ -92,6 +101,17 @@ static void lvFlushCb(lv_display_t *disp, const lv_area_t *area, uint8_t *pxMap)
 #if FLUSH_DEBUG
     flushDebug(area);
 #endif
+    /* two frame buffers: show the one LVGL just finished, wait for the end of
+     * the frame being scanned, then LVGL may draw into the other one */
+    if (g_doppio) {
+        if (lv_display_flush_is_last(disp)) {
+            ulTaskNotifyValueClear(nullptr, ULONG_MAX);
+            g_lcd->switchFrameBufferTo(pxMap);
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
+        }
+        lv_display_flush_ready(disp);
+        return;
+    }
     /* DIRECT mode: LVGL already drew into the frame buffer the panel scans out */
     if (!g_direct && g_lcd != nullptr) {
         g_lcd->drawBitmap(area->x1, area->y1,
@@ -136,16 +156,49 @@ static void lvTouchReadCb(lv_indev_t *indev, lv_indev_data_t *data)
 #endif
 }
 
+static IRAM_ATTR bool lcdRefreshFinishCb(void *userData)
+{
+    TaskHandle_t task = static_cast<TaskHandle_t>(userData);
+    if (task == nullptr) return false;
+    BaseType_t needYield = pdFALSE;
+    vTaskNotifyGiveFromISR(task, &needYield);
+    return needYield == pdTRUE;
+}
+
+/* true between the night hours (local time), when night mode is on */
+static bool eNotte()
+{
+    if (!g_notte || g_notteDa == g_notteA) return false;
+    const time_t ora = time(nullptr);
+    if (ora < 1700000000) return false;                  /* clock not set yet */
+    struct tm t;
+    localtime_r(&ora, &t);
+    const uint8_t h = (uint8_t)t.tm_hour;
+    return g_notteDa < g_notteA ? (h >= g_notteDa && h < g_notteA)
+                                : (h >= g_notteDa || h < g_notteA);
+}
+
+/* screen on or off: standby timeout and night mode */
+static void gestisciSchermo()
+{
+    const uint32_t inattivo = millis() - g_lastActivityMs;
+    bool acceso = true;
+    if (g_timeoutMs > 0 && inattivo >= g_timeoutMs) acceso = false;
+    if (eNotte() && inattivo >= NOTTE_SVEGLIA_MS) acceso = false;
+    if (acceso != g_screenOn) setScreenOn(acceso);
+}
+
 static void lvglTask(void *arg)
 {
     (void)arg;
+    uint32_t ultimoControllo = 0;
     while (true) {
         uint32_t waitMs = 10;
         if (g_lvglMutex != nullptr && xSemaphoreTake(g_lvglMutex, portMAX_DELAY) == pdTRUE) {
             waitMs = lv_timer_handler();
-            if (g_screenOn && g_timeoutMs > 0 &&
-                (millis() - g_lastActivityMs) >= g_timeoutMs) {
-                setScreenOn(false);
+            if (millis() - ultimoControllo >= 500) {
+                ultimoControllo = millis();
+                gestisciSchermo();
             }
             xSemaphoreGive(g_lvglMutex);
         }
@@ -167,6 +220,8 @@ bool initBoardLvgl()
 
     g_board = new Board();
     g_board->init();
+    /* two frame buffers in PSRAM for tear-free drawing (must be set before begin) */
+    if (g_board->getLCD() != nullptr) g_board->getLCD()->configFrameBufferNumber(2);
     if (!g_board->begin()) {
         Serial.println("Board begin failed");
         return false;
@@ -193,10 +248,16 @@ bool initBoardLvgl()
     lv_display_set_flush_cb(display, lvFlushCb);
     lv_timer_set_period(lv_display_get_refr_timer(display), 33);
 
-    void *fb = g_lcd->getFrameBufferByIndex(0);
-    if (fb != nullptr) {
+    void *fb  = g_lcd->getFrameBufferByIndex(0);
+    void *fb1 = g_lcd->getFrameBufferByIndex(1);
+    const size_t fbBytes = (size_t)SCREEN_WIDTH * SCREEN_HEIGHT * sizeof(uint16_t);
+    if (fb != nullptr && fb1 != nullptr && fb1 != fb) {
         g_direct = true;
-        const size_t fbBytes = (size_t)SCREEN_WIDTH * SCREEN_HEIGHT * sizeof(uint16_t);
+        g_doppio = true;
+        lv_display_set_buffers(display, fb, fb1, fbBytes, LV_DISPLAY_RENDER_MODE_DIRECT);
+        Serial.println("LVGL: direct mode, two frame buffers");
+    } else if (fb != nullptr) {
+        g_direct = true;
         lv_display_set_buffers(display, fb, nullptr, fbBytes, LV_DISPLAY_RENDER_MODE_DIRECT);
         Serial.println("LVGL: direct mode into the panel frame buffer");
     } else {
@@ -224,6 +285,7 @@ bool initBoardLvgl()
         Serial.println("LVGL task creation failed");
         return false;
     }
+    if (g_doppio) g_lcd->attachRefreshFinishCallback(lcdRefreshFinishCb, g_lvglTask);
     return true;
 }
 
@@ -268,3 +330,12 @@ void boardSetScreenTimeoutMs(uint32_t ms)
 }
 
 uint32_t boardGetScreenTimeoutMs() { return g_timeoutMs; }
+
+void boardSetNightMode(bool on, uint8_t daOra, uint8_t aOra)
+{
+    g_notte = on;
+    g_notteDa = daOra % 24;
+    g_notteA = aOra % 24;
+}
+
+bool boardIsNight() { return eNotte(); }

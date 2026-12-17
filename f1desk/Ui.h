@@ -5,7 +5,7 @@
  *
  *    header      y   0 ..  40    title, clock, WiFi
  *    banner      y  40 ..  64    alerts (flags, leader) or status line
- *    tab bar     y  64 .. 112    F1 pages, spread across the full width
+ *    tab bar     y  64 .. 112    pages (Pagina in AppConfig.h), spread across the width
  *    content     y 112 .. 480    368 high, usable area 784 x 352 from (8,8)
  * ========================================================================== */
 #pragma once
@@ -32,7 +32,7 @@
 #define UI_TAB_H        38
 #define UI_TAB_GAP      6
 
-#define UI_F1_PAGINE    5
+#define UI_F1_PAGINE    N_PAGINE
 
 /* ---- palette -------------------------------------------------------------- */
 #define C_BG        lv_color_hex(0x0D1117)
@@ -51,6 +51,9 @@
 #define C_TEXT      lv_color_hex(0xE6EDF3)
 #define C_MUTED     lv_color_hex(0x8B949E)
 #define C_DARK      lv_color_hex(0x0D1117)
+/* Max's rows: Red Bull navy behind, gold text */
+#define C_MAX_BG    lv_color_hex(0x1B2B5E)
+#define C_MAX       lv_color_hex(0xFFD33D)
 
 /* ---- shared helpers -------------------------------------------------------- */
 lv_obj_t *uiCard(lv_obj_t *parent, lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_coord_t h);
@@ -78,6 +81,22 @@ void uiF1Update(uint8_t pagina, bool forza);
 /* status text for the banner when there are no alerts */
 void uiF1Stato(char *out, size_t n);
 
+/* countdown (NEXT) and replay picker (REPLAYS) */
+void uiNextCreate(lv_obj_t *pagina);
+void uiNextUpdate(bool forza);
+void uiReplayCreate(lv_obj_t *pagina);
+void uiReplayUpdate(bool forza);
+
+/* setup screen (WiFi, time zone, clock, night mode, updates) */
+void uiSetupCreate();
+void uiSetupApri(bool primaVolta);
+bool uiSetupAperto();
+void uiSetupUpdate();
+
 /* ---- framework -------------------------------------------------------------- */
 void uiCreate();
 void uiSetTouchDebug(const char *text);
+/* shows a page (call with the LVGL lock held or from the LVGL task) */
+void uiVaiA(uint8_t pagina);
+/* true if the label text is Max's code */
+bool uiEMax(const char *tla);

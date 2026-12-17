@@ -83,12 +83,12 @@ void reteUnlock()
     if (s_reteMutex != nullptr) xSemaphoreGive(s_reteMutex);
 }
 
-static int httpGetInterno(const String &url, String &out);
+static int httpGetInterno(const String &url, String &out, bool gzip);
 
-int httpGet(const String &url, String &out)
+int httpGet(const String &url, String &out, bool gzip)
 {
     if (!reteLock(60000)) return -20;
-    const int code = httpGetInterno(url, out);
+    const int code = httpGetInterno(url, out, gzip);
     reteUnlock();
     if (code != HTTP_CODE_OK) {
         Serial.printf("[HTTP] %d  %s  (free internal RAM %u)\n", code, url.c_str(),
@@ -97,7 +97,7 @@ int httpGet(const String &url, String &out)
     return code;
 }
 
-static int httpGetInterno(const String &url, String &out)
+static int httpGetInterno(const String &url, String &out, bool gzip)
 {
     out = "";
     HTTPClient http;
@@ -105,7 +105,8 @@ static int httpGetInterno(const String &url, String &out)
     http.setConnectTimeout(WEB_HTTP_TIMEOUT_MS);
     http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
     http.setReuse(false);
-    http.setUserAgent("f1desk/1.0 (ESP32-S3)");
+    http.setUserAgent("f1desk/" FW_VERSION " (ESP32-S3)");
+    if (gzip) http.setAcceptEncoding("gzip");
     const char *chiavi[] = { "Transfer-Encoding" };
     http.collectHeaders(chiavi, 1);
     if (!http.begin(url)) return -1;

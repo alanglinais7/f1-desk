@@ -454,7 +454,8 @@ static void applicaSessionInfo(F1Live &L, JsonObject o)
     if (!o["EndDate"].isNull())   L.fine   = parseIsoUtc(o["EndDate"] | "") - off;
     if (!o["Meeting"]["Circuit"]["Key"].isNull()) {
         L.circuito = (uint16_t)(o["Meeting"]["Circuit"]["Key"] | 0);
-        if (L.circuito != 0 && g_trk->chiave != L.circuito) s_trkDaCaricare = L.circuito;
+        /* during a replay the map shows the replayed circuit */
+        if (L.circuito != 0 && g_trk->chiave != L.circuito && !replayInCorso()) s_trkDaCaricare = L.circuito;
     }
 }
 
@@ -465,17 +466,17 @@ static void applicaStato(F1Live &L, JsonObject o, bool snapshot)
     asciiFold(o["Status"] | "", nuovo, sizeof(nuovo));
     if (!snapshot && strcmp(nuovo, L.stato) != 0) {
         if (strcmp(nuovo, "Started") == 0) {
-            notifySchermata(0, 0), notifica(NOT_F1, strcmp(L.tipo, "Race") == 0 ? SND_F1_PARTENZA : SND_F1_PASSAGGIO,
+            notifySchermata(0, PAG_LIVE), notifica(NOT_F1, strcmp(L.tipo, "Race") == 0 ? SND_F1_PARTENZA : SND_F1_PASSAGGIO,
                      "F1  %s - %s: green light!", L.meeting, L.sessione);
         } else if (strcmp(nuovo, "Finished") == 0) {
             if (strcmp(L.tipo, "Race") == 0 && L.n > 0 && L.p[0].pos == 1) {
-                notifySchermata(0, 0), notifica(NOT_F1, SND_BLOCK_FOUND, "F1  Chequered flag: %s wins (%s)",
+                notifySchermata(0, PAG_LIVE), notifica(NOT_F1, SND_BLOCK_FOUND, "F1  Chequered flag: %s wins (%s)",
                          L.p[0].cognome[0] ? L.p[0].cognome : L.p[0].tla, L.p[0].team);
             } else {
-                notifySchermata(0, 0), notifica(NOT_F1, SND_COUNT, "F1  End of %s", L.sessione);
+                notifySchermata(0, PAG_LIVE), notifica(NOT_F1, SND_COUNT, "F1  End of %s", L.sessione);
             }
         } else if (strcmp(nuovo, "Aborted") == 0) {
-            notifySchermata(0, 0), notifica(NOT_F1, SND_TEMP_ALARM, "F1  Session suspended - RED FLAG");
+            notifySchermata(0, PAG_LIVE), notifica(NOT_F1, SND_TEMP_ALARM, "F1  Session suspended - RED FLAG");
         }
     }
     snprintf(L.stato, sizeof(L.stato), "%s", nuovo);
@@ -487,11 +488,11 @@ static void applicaPista(F1Live &L, JsonObject o, bool snapshot)
     const uint8_t nuovo = (uint8_t)atoi(o["Status"] | "1");
     if (!snapshot && nuovo != L.pista) {
         switch (nuovo) {
-            case 4: notifySchermata(0, 0), notifica(NOT_F1, SND_TEMP_ALARM, "F1  SAFETY CAR on track - lap %u", L.giro); break;
-            case 5: notifySchermata(0, 0), notifica(NOT_F1, SND_TEMP_ALARM, "F1  RED FLAG - lap %u", L.giro); break;
-            case 6: notifySchermata(0, 0), notifica(NOT_F1, SND_TEMP_ALARM, "F1  VIRTUAL SAFETY CAR - lap %u", L.giro); break;
+            case 4: notifySchermata(0, PAG_LIVE), notifica(NOT_F1, SND_TEMP_ALARM, "F1  SAFETY CAR on track - lap %u", L.giro); break;
+            case 5: notifySchermata(0, PAG_LIVE), notifica(NOT_F1, SND_TEMP_ALARM, "F1  RED FLAG - lap %u", L.giro); break;
+            case 6: notifySchermata(0, PAG_LIVE), notifica(NOT_F1, SND_TEMP_ALARM, "F1  VIRTUAL SAFETY CAR - lap %u", L.giro); break;
             case 1:
-                if (L.pista >= 4) notifySchermata(0, 0), notifica(NOT_OK, SND_F1_PASSAGGIO, "F1  Green flag, racing resumes");
+                if (L.pista >= 4) notifySchermata(0, PAG_LIVE), notifica(NOT_OK, SND_F1_PASSAGGIO, "F1  Green flag, racing resumes");
                 break;
             default: break;
         }
@@ -583,7 +584,7 @@ static void applicaTiming(F1Live &L, JsonObject o, bool snapshot)
     bool nuovoLeader = false;
     if (L.n > 0 && L.p[0].pos == 1) {
         if (!snapshot && gara && L.giro >= 2 && s_leader[0] != 0 && strcmp(s_leader, L.p[0].num) != 0) {
-            notifySchermata(0, 0), notifica(NOT_F1, SND_F1_PASSAGGIO, "F1  New leader: %s %s - lap %u/%u",
+            notifySchermata(0, PAG_LIVE), notifica(NOT_F1, SND_F1_PASSAGGIO, "F1  New leader: %s %s - lap %u/%u",
                      L.p[0].tla, L.p[0].cognome, L.giro, L.giriTot);
             nuovoLeader = true;
         }
@@ -600,7 +601,7 @@ static void applicaTiming(F1Live &L, JsonObject o, bool snapshot)
             (s_ultimoPodioMs == 0 || millis() - s_ultimoPodioMs >= 30000)) {
             const bool secondo = strcmp(s_podio[0], L.p[1].num) != 0;
             const F1LivePilota &chi = secondo ? L.p[1] : L.p[2];
-            notifySchermata(0, 0), notifica(NOT_F1, SND_F1_PASSAGGIO, "F1  %s %s up to P%u - lap %u/%u   (podium: %s %s %s)",
+            notifySchermata(0, PAG_LIVE), notifica(NOT_F1, SND_F1_PASSAGGIO, "F1  %s %s up to P%u - lap %u/%u   (podium: %s %s %s)",
                      chi.tla, chi.cognome, secondo ? 2 : 3, L.giro, L.giriTot,
                      L.p[0].tla, L.p[1].tla, L.p[2].tla);
             s_ultimoPodioMs = millis() | 1;
@@ -793,8 +794,29 @@ static void caricaTracciato(uint16_t chiave)
         return;
     }
     if (dataLock(1000)) {
-        tmp.versione = g_trk->versione + 1;
-        memcpy(g_trk, &tmp, sizeof(Tracciato));
+        if (!replayInCorso()) {
+            tmp.versione = g_trk->versione + 1;
+            memcpy(g_trk, &tmp, sizeof(Tracciato));
+        }
+        dataUnlock();
+    }
+}
+
+bool f1LiveSessioneAttiva()
+{
+    bool si = false;
+    if (dataLock(200)) {
+        si = g_f1live->connesso &&
+             (strcmp(g_f1live->stato, "Started") == 0 || strcmp(g_f1live->stato, "Aborted") == 0);
+        dataUnlock();
+    }
+    return si;
+}
+
+void f1LiveRipristinaTracciato()
+{
+    if (dataLock(500)) {
+        if (g_f1live->circuito != 0 && g_trk->chiave != g_f1live->circuito) s_trkDaCaricare = g_f1live->circuito;
         dataUnlock();
     }
 }
@@ -886,7 +908,8 @@ static bool inFinestra()
             ora >= L.inizio - (time_t)F1_LIVE_MARGINE_S && ora <= L.fine + (time_t)F1_LIVE_MARGINE_S) si = true;
         for (uint8_t i = 0; i < g_f1->nSessioni && !si; ++i) {
             const F1Sessione &s = g_f1->sessioni[i];
-            const time_t durata = strcmp(s.nome, "RACE") == 0 ? 3 * 3600 : 90 * 60;
+            const time_t durata = s.durataMin ? (time_t)s.durataMin * 60
+                                              : (strcmp(s.nome, "RACE") == 0 ? 3 * 3600 : 90 * 60);
             if (ora >= s.inizio - (time_t)F1_LIVE_MARGINE_S && ora <= s.inizio + durata + (time_t)F1_LIVE_MARGINE_S) si = true;
         }
         dataUnlock();
@@ -921,7 +944,8 @@ void f1LiveTask(void *arg)
         }
 
         /* circuit outline (even with the session closed) */
-        if (s_trkDaCaricare != 0 && (s_trkRiprovaMs == 0 || millis() - s_trkRiprovaMs >= 600000)) {
+        if (s_trkDaCaricare != 0 && !replayInCorso() &&
+            (s_trkRiprovaMs == 0 || millis() - s_trkRiprovaMs >= 600000)) {
             const uint16_t k = s_trkDaCaricare;
             s_trkDaCaricare = 0;
             s_trkRiprovaMs = 0;

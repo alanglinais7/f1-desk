@@ -4,20 +4,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
-Competizione *g_comp   = nullptr;
-Classifica    g_classSerieA;
 F1Dati       *g_f1     = nullptr;
 F1Live       *g_f1live = nullptr;
+F1Live       *g_replay = nullptr;
 Tracciato    *g_trk    = nullptr;
-DettaglioPartita *g_det = nullptr;
-
-volatile bool    g_detRichiesta = false;
-volatile bool    g_detAperto    = false;
-char             g_detId[16]    = "";
-volatile uint8_t g_detComp      = 0;
-
-volatile uint8_t g_compVisibile   = 0;
-volatile bool    g_richiestaLista = false;
+static bool   g_ora12  = true;
 
 static SemaphoreHandle_t g_dataMutex = nullptr;
 static char g_wifiStatus[80] = "starting";
@@ -32,15 +23,17 @@ static void *allocaPsram(size_t bytes)
 void initDataModel()
 {
     if (g_dataMutex == nullptr) g_dataMutex = xSemaphoreCreateMutex();
-    g_comp   = static_cast<Competizione *>(allocaPsram(sizeof(Competizione) * CALCIO_COMP_COUNT));
     g_f1     = static_cast<F1Dati *>(allocaPsram(sizeof(F1Dati)));
     g_f1live = static_cast<F1Live *>(allocaPsram(sizeof(F1Live)));
+    g_replay = static_cast<F1Live *>(allocaPsram(sizeof(F1Live)));
     g_trk    = static_cast<Tracciato *>(allocaPsram(sizeof(Tracciato)));
-    g_det    = static_cast<DettaglioPartita *>(allocaPsram(sizeof(DettaglioPartita)));
-    memset(&g_classSerieA, 0, sizeof(g_classSerieA));
-    Serial.printf("[DATA] football %u B, f1 %u B, live %u B\n",
-                  (unsigned)(sizeof(Competizione) * CALCIO_COMP_COUNT),
-                  (unsigned)sizeof(F1Dati), (unsigned)sizeof(F1Live));
+    Serial.printf("[DATA] f1 %u B, live %u B, track %u B\n",
+                  (unsigned)sizeof(F1Dati), (unsigned)sizeof(F1Live), (unsigned)sizeof(Tracciato));
+}
+
+F1Live *liveVisibile()
+{
+    return replayInCorso() ? g_replay : g_f1live;
 }
 
 bool dataLock(int timeoutMs)
@@ -187,19 +180,29 @@ long parseOffset(const char *s)
     return segno * (h * 3600L + m * 60L);
 }
 
+void setOra12(bool on) { g_ora12 = on; }
+bool ora12() { return g_ora12; }
+
 void fmtGiorno(time_t t, char *out, size_t n)
 {
     static const char *const gg[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+    static const char *const mm[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
     struct tm lt;
     localtime_r(&t, &lt);
-    snprintf(out, n, "%s %02d/%02d", gg[lt.tm_wday % 7], lt.tm_mday, lt.tm_mon + 1);
+    snprintf(out, n, "%s %s %d", gg[lt.tm_wday % 7], mm[lt.tm_mon % 12], lt.tm_mday);
 }
 
 void fmtOra(time_t t, char *out, size_t n)
 {
     struct tm lt;
     localtime_r(&t, &lt);
-    snprintf(out, n, "%02d:%02d", lt.tm_hour, lt.tm_min);
+    if (g_ora12) {
+        const int h = lt.tm_hour % 12 == 0 ? 12 : lt.tm_hour % 12;
+        snprintf(out, n, "%d:%02d %s", h, lt.tm_min, lt.tm_hour < 12 ? "AM" : "PM");
+    } else {
+        snprintf(out, n, "%02d:%02d", lt.tm_hour, lt.tm_min);
+    }
 }
 
 uint32_t chiaveGiorno(time_t t)
@@ -224,31 +227,6 @@ uint32_t tempoGiroMs(const char *s)
     const float sec = atof(p);
     if (sec <= 0.0f && min == 0) return 0;
     return min * 60000U + (uint32_t)(sec * 1000.0f + 0.5f);
-}
-
-/* ---------------------------------------------------------------------------
- *  Short display names
- * ------------------------------------------------------------------------- */
-struct Traduzione { const char *en; const char *it; };
-static const Traduzione NOMI[] = {
-    /* national teams: shorter or more common names */
-    { "Republic of Ireland", "Ireland" }, { "Czech Republic", "Czechia" },
-    { "Turkiye", "Turkey" }, { "Bosnia-Herzegovina", "Bosnia" },
-    { "Bosnia and Herzegovina", "Bosnia" }, { "Cote d'Ivoire", "Ivory Coast" },
-    { "United States", "USA" },
-    /* clubs: ESPN names shortened */
-    { "Inter Milan", "Inter" }, { "Internazionale", "Inter" }, { "AC Milan", "Milan" },
-    { "AS Roma", "Roma" }, { "Hellas Verona", "Verona" }, { "Bayern Munich", "Bayern" },
-    { "Atletico Madrid", "Atletico Madrid" }, { "Sporting CP", "Sporting" },
-};
-
-const char *nomeItaliano(const char *eng)
-{
-    if (eng == nullptr) return "";
-    for (const auto &t : NOMI) {
-        if (strcmp(eng, t.en) == 0) return t.it;
-    }
-    return eng;
 }
 
 /* ---------------------------------------------------------------------------

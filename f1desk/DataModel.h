@@ -1,6 +1,6 @@
 /* ============================================================================
  *  DataModel - state shared between the network tasks and the LVGL task
- *  Everything in RAM (the large structures in PSRAM), no writes to flash.
+ *  Everything in RAM (the large structures in PSRAM).
  *  Every block has a "versione" counter: the UI redraws only if it changes.
  * ========================================================================== */
 #pragma once
@@ -8,106 +8,6 @@
 #include <Arduino.h>
 #include <time.h>
 #include "AppConfig.h"
-
-/* =========================== FOOTBALL ==================================== */
-#define CALCIO_MAX_PARTITE 64
-
-struct Partita {
-    char     id[16];
-    time_t   inizio;          /* UTC                                       */
-    char     casa[28];
-    char     ospite[28];
-    int8_t   golCasa;         /* -1 = not available                         */
-    int8_t   golOspite;
-    int8_t   rigCasa;         /* penalties, -1 if there are none            */
-    int8_t   rigOspite;
-    char     stato;           /* 'p' to be played, 'i' in progress, 'f' finished, 'x' postponed */
-    char     minuto[12];      /* "67'", "HT"                                */
-    char     dettaglio[16];   /* "FT", "AET", "PENS"                        */
-    char     nota[48];
-    uint32_t golMs;           /* millis() of the last score change, 0 = never */
-    uint8_t  rossiCasa;       /* red cards (from the scoreboard "details")  */
-    uint8_t  rossiOspite;
-    char     ultimoRosso[40]; /* "A. Rossi 67'"                                */
-    char     marcatore[40];   /* last goal: "L. Retegui 23'"                   */
-};
-
-struct Competizione {
-    uint16_t n;
-    Partita  p[CALCIO_MAX_PARTITE];
-    uint32_t versione;
-    uint32_t aggMs;           /* millis() of the last list load             */
-    bool     caricata;
-    bool     ripiego;         /* empty window: ESPN matchday shown          */
-    uint8_t  live;            /* matches in progress                        */
-    char     errore[40];
-};
-
-/* ---- detail card of a match (ESPN summary) ----------------------------- */
-struct EventoPartita {
-    char minuto[10];
-    char tipo;               /* G goal, R penalty, A own goal, Y yellow, X red, S substitution */
-    bool casa;
-    char nome[28];
-    char nome2[28];          /* substitution: player coming off */
-};
-
-struct Giocatore {
-    char num[4];
-    char nome[26];
-    char ruolo[6];
-    bool titolare;
-    bool entrato;
-    bool uscito;
-};
-
-#define DET_MAX_EVENTI 40
-#define DET_MAX_STAT   12
-#define DET_MAX_GIOC   26
-
-struct DettaglioPartita {
-    char     id[16];
-    uint8_t  comp;
-    bool     pronto;
-    char     errore[32];
-    uint32_t versione;
-    uint32_t aggMs;
-    char     casa[28];
-    char     ospite[28];
-    int8_t   golCasa, golOspite;
-    char     stato;
-    char     minuto[12];
-    char     dettaglio[24];
-    time_t   inizio;
-    char     stadio[48];
-    uint32_t spettatori;
-    uint8_t  nEv;
-    EventoPartita ev[DET_MAX_EVENTI];
-    uint8_t  nStat;
-    char     statNome[DET_MAX_STAT][22];
-    char     statCasa[DET_MAX_STAT][8];
-    char     statOsp[DET_MAX_STAT][8];
-    char     moduloCasa[10];
-    char     moduloOsp[10];
-    uint8_t  nCasa, nOsp;
-    Giocatore gCasa[DET_MAX_GIOC];
-    Giocatore gOsp[DET_MAX_GIOC];
-};
-
-struct RigaClassifica {
-    uint8_t pos;
-    char    squadra[28];
-    uint8_t g, v, n, p;
-    int16_t dr;
-    int16_t pt;
-};
-
-struct Classifica {
-    uint8_t        n;
-    RigaClassifica r[24];
-    uint32_t       versione;
-    bool           ok;
-};
 
 /* =========================== FORMULA 1 =================================== */
 struct F1PilotaClass {
@@ -142,8 +42,9 @@ struct F1Risultato {
 };
 
 struct F1Sessione {
-    char   nome[16];
-    time_t inizio;            /* UTC */
+    char     nome[16];
+    time_t   inizio;          /* UTC */
+    uint16_t durataMin;       /* 0 = the usual (race 3 h, others 90 min) */
 };
 
 struct F1Dati {
@@ -163,6 +64,7 @@ struct F1Dati {
     char          prossimoLuogo[48];
     uint8_t       nSessioni;
     F1Sessione    sessioni[6];
+    bool          prossimoStimato;  /* off-season fallback: times not confirmed */
 
     uint32_t      versione;
     bool          ok;
@@ -229,27 +131,22 @@ struct F1Live {
     uint8_t      n;
     F1LivePilota p[24];
     uint16_t     circuito;      /* Meeting.Circuit.Key */
+    bool         replay;        /* filled by the replay player, not the live feed */
+    uint8_t      velocita;      /* replay speed (1, 4, 16) */
     uint32_t     versione;
     uint32_t     aggMs;
 };
 
 /* =========================== INSTANCES =================================== */
-extern Competizione *g_comp;          /* [CALCIO_COMP_COUNT] in PSRAM */
-extern Classifica    g_classSerieA;
 extern F1Dati       *g_f1;
-extern F1Live       *g_f1live;
+extern F1Live       *g_f1live;    /* F1's live timing feed */
+extern F1Live       *g_replay;    /* the replay player (Replay.cpp) */
 extern Tracciato    *g_trk;
-extern DettaglioPartita *g_det;
 
-/* detail requested by the UI (ESPN event id + competition) */
-extern volatile bool    g_detRichiesta;
-extern volatile bool    g_detAperto;
-extern char             g_detId[16];
-extern volatile uint8_t g_detComp;
-
-/* Competition shown on screen: the football task gives it priority */
-extern volatile uint8_t g_compVisibile;
-extern volatile bool    g_richiestaLista;
+/* What the LIVE and MAP pages show: the replay while one is playing, otherwise
+ * the live feed. Call with dataLock() held. */
+F1Live *liveVisibile();
+bool    replayInCorso();          /* set by Replay.cpp */
 
 void initDataModel();
 bool dataLock(int timeoutMs);
@@ -265,12 +162,13 @@ void   asciiFold(const char *in, char *out, size_t n);
 time_t parseIsoUtc(const char *iso);
 /* "08:00:00" or "-04:00:00" -> seconds */
 long   parseOffset(const char *s);
-/* Display name of national teams and clubs (input: the ESPN name already in ASCII) */
-const char *nomeItaliano(const char *eng);
-/* "Sat 10/10" in Italian time */
+/* "Sat Dec 14" in local time */
 void   fmtGiorno(time_t t, char *out, size_t n);
-/* "20:45" in Italian time */
+/* "8:45 PM" or "20:45" in local time (see setOra12) */
 void   fmtOra(time_t t, char *out, size_t n);
+/* 12-hour clock for fmtOra and the header */
+void   setOra12(bool on);
+bool   ora12();
 /* key of the local day YYYYMMDD */
 uint32_t chiaveGiorno(time_t t);
 /* "1:35.631" -> 95631 ms, 0 if not valid */

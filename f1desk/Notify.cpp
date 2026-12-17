@@ -3,7 +3,6 @@
 #include <Preferences.h>
 #include <stdarg.h>
 #include "AppConfig.h"
-#include "Settings.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -19,19 +18,14 @@ static uint8_t           g_conta = 0;
 static uint32_t          g_inizioMs = 0;   /* when the one at the head was shown */
 static SemaphoreHandle_t g_mutex = nullptr;
 
-/* the settings (sounds, football/F1 alerts) live in Settings.cpp */
 void notifyInit()
 {
     if (g_mutex == nullptr) g_mutex = xSemaphoreCreateMutex();
 }
 
-void notifySetSuoni(bool on)
-{
-    imp().suoni = on;
-    impostazioniSalva();
-}
-
-bool notifySuoni() { return imp().suoni; }
+/* no speaker on this board: sounds are always off */
+void notifySetSuoni(bool on) { (void)on; }
+bool notifySuoni() { return false; }
 
 /* screen of the next alert: set by the clients right before notifica() */
 static volatile uint8_t g_prossModo = 255;
@@ -78,11 +72,6 @@ void notifica(NotificaTipo tipo, SoundEvent suono, const char *fmt, ...)
     const uint8_t modo = g_prossModo;
     const uint8_t sub  = g_prossSub;
     g_prossModo = 255;
-    /* alerts disabled from the web page: no banner, sound or wake-up */
-    if ((modo == 1 && !imp().avvisiCalcio) || (modo == 0 && !imp().avvisiF1)) {
-        Serial.printf("[ALERT disabled] %s\n", buf);
-        return;
-    }
     Serial.printf("[ALERT] %s\n", buf);
 
     if (g_mutex != nullptr && xSemaphoreTake(g_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
@@ -98,10 +87,13 @@ void notifica(NotificaTipo tipo, SoundEvent suono, const char *fmt, ...)
         g_conta++;
         xSemaphoreGive(g_mutex);
     }
-    if (suono != SND_COUNT && imp().suoni) audioPlay(suono);
-    g_svSub   = sub;
-    g_svModo  = modo;
-    g_sveglia = true;
+    (void)suono;
+    /* only alerts that point to a screen wake it up (replays don't) */
+    if (modo != 255) {
+        g_svSub   = sub;
+        g_svModo  = modo;
+        g_sveglia = true;
+    }
 }
 
 bool notificaCorrente(char *testo, size_t n, NotificaTipo *tipo)

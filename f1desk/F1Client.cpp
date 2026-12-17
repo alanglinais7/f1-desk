@@ -5,6 +5,11 @@
  *  calendar of the next GP (also used by the live task to know when to
  *  connect). Jolpica limit: few requests per second, so the
  *  four calls are spaced out.
+ *
+ *  Off-season: when the new season has no standings or races yet, the
+ *  previous season's standings are shown and the countdown uses the known
+ *  key dates below. The last good data is kept in NVS, so the screens are
+ *  filled straight away at boot, even without internet.
  * ========================================================================== */
 #include <ArduinoJson.h>
 #include "PsramJson.h"
@@ -14,8 +19,27 @@
 #include "Clients.h"
 #include "DataModel.h"
 #include "esp_heap_caps.h"
+#include <Preferences.h>
 
-static const char BASE[] = "https://api.jolpi.ca/ergast/f1/current/";
+static const char BASE[] = "https://api.jolpi.ca/ergast/f1/";
+
+/* Known dates for the off-season countdown, used only while Jolpica has no
+ * race scheduled. Times are approximate (UTC): the official timetable
+ * replaces them as soon as Jolpica publishes it. */
+struct SessioneNota { const char *nome; const char *iso; uint16_t durataMin; };
+struct EventoNoto   { const char *nome; const char *luogo; SessioneNota s[6]; };
+static const EventoNoto EVENTI_NOTI[] = {
+    { "Pre-season testing", "Sakhir, Bahrain", {
+        { "Test day 1", "2027-02-24T07:00:00Z", 540 },
+        { "Test day 2", "2027-02-25T07:00:00Z", 540 },
+        { "Test day 3", "2027-02-26T07:00:00Z", 540 },
+        { "Test day 4", "2027-02-27T07:00:00Z", 540 },
+        { nullptr, nullptr, 0 } } },
+    { "Bahrain GP", "Sakhir, Bahrain", {
+        { "Race weekend", "2027-03-12T11:30:00Z", 0 },
+        { "RACE",         "2027-03-14T15:00:00Z", 0 },
+        { nullptr, nullptr, 0 } } },
+};
 
 static F1Dati *s_nuovo = nullptr;   /* working copy in PSRAM */
 
@@ -45,12 +69,27 @@ static void copia(char *dst, size_t n, const char *src)
 /* ---------------------------------------------------------------------------
  *  Drivers' standings
  * ------------------------------------------------------------------------- */
-static bool leggiPiloti(F1Dati &d)
+/* "current" or the previous season's year, when the new one is still empty */
+static int annoPrecedente()
+{
+    const time_t ora = time(nullptr);
+    struct tm t;
+    gmtime_r(&ora, &t);
+    return t.tm_year + 1900 - 1;
+}
+
+/* empty list = the season has not started: true if it was the reply */
+static bool s_vuoto = false;
+
+static bool leggiPilotiDa(F1Dati &d, const char *stagione)
 {
     JsonDocument doc(PSRAM_JSON);
-    if (!scarica("driverStandings.json", doc, nullptr)) return false;
+    char percorso[48];
+    snprintf(percorso, sizeof(percorso), "%s/driverStandings.json", stagione);
+    s_vuoto = false;
+    if (!scarica(percorso, doc, nullptr)) return false;
     JsonObject lista = doc["MRData"]["StandingsTable"]["StandingsLists"][0];
-    if (lista.isNull()) return false;
+    if (lista.isNull()) { s_vuoto = true; return false; }
     copia(d.stagione, sizeof(d.stagione), lista["season"] | "");
     d.round = (uint8_t)atoi(lista["round"] | "0");
     d.nPiloti = 0;
@@ -69,15 +108,28 @@ static bool leggiPiloti(F1Dati &d)
     return d.nPiloti > 0;
 }
 
+static bool leggiPiloti(F1Dati &d)
+{
+    if (leggiPilotiDa(d, "current")) return true;
+    if (!s_vuoto) return false;
+    char anno[8];
+    snprintf(anno, sizeof(anno), "%d", annoPrecedente());
+    Serial.printf("[F1] no standings yet this season: showing %s\n", anno);
+    return leggiPilotiDa(d, anno);
+}
+
 /* ---------------------------------------------------------------------------
  *  Constructors' standings
  * ------------------------------------------------------------------------- */
-static bool leggiTeam(F1Dati &d)
+static bool leggiTeamDa(F1Dati &d, const char *stagione)
 {
     JsonDocument doc(PSRAM_JSON);
-    if (!scarica("constructorStandings.json", doc, nullptr)) return false;
+    char percorso[48];
+    snprintf(percorso, sizeof(percorso), "%s/constructorStandings.json", stagione);
+    s_vuoto = false;
+    if (!scarica(percorso, doc, nullptr)) return false;
     JsonObject lista = doc["MRData"]["StandingsTable"]["StandingsLists"][0];
-    if (lista.isNull()) return false;
+    if (lista.isNull()) { s_vuoto = true; return false; }
     d.nTeam = 0;
     for (JsonObject s : lista["ConstructorStandings"].as<JsonArray>()) {
         if (d.nTeam >= 12) break;
@@ -90,6 +142,15 @@ static bool leggiTeam(F1Dati &d)
         if (t.pos == 0) t.pos = d.nTeam;
     }
     return d.nTeam > 0;
+}
+
+static bool leggiTeam(F1Dati &d)
+{
+    if (leggiTeamDa(d, "current")) return true;
+    if (!s_vuoto) return false;
+    char anno[8];
+    snprintf(anno, sizeof(anno), "%d", annoPrecedente());
+    return leggiTeamDa(d, anno);
 }
 
 /* ---------------------------------------------------------------------------
@@ -111,12 +172,15 @@ static void traduciStato(const char *st, char *out, size_t n)
     snprintf(out, n, "Ret. %s", st);
 }
 
-static bool leggiUltimaGara(F1Dati &d)
+static bool leggiUltimaGaraDa(F1Dati &d, const char *stagione)
 {
     JsonDocument doc(PSRAM_JSON);
-    if (!scarica("last/results.json", doc, nullptr)) return false;
+    char percorso[48];
+    snprintf(percorso, sizeof(percorso), "%s/last/results.json", stagione);
+    s_vuoto = false;
+    if (!scarica(percorso, doc, nullptr)) return false;
     JsonObject gara = doc["MRData"]["RaceTable"]["Races"][0];
-    if (gara.isNull()) return false;
+    if (gara.isNull()) { s_vuoto = true; return false; }
 
     char nome[64];
     copia(nome, sizeof(nome), gara["raceName"] | "");
@@ -146,6 +210,15 @@ static bool leggiUltimaGara(F1Dati &d)
     return d.nRis > 0;
 }
 
+static bool leggiUltimaGara(F1Dati &d)
+{
+    if (leggiUltimaGaraDa(d, "current")) return true;
+    if (!s_vuoto) return false;
+    char anno[8];
+    snprintf(anno, sizeof(anno), "%d", annoPrecedente());
+    return leggiUltimaGaraDa(d, anno);
+}
+
 /* ---------------------------------------------------------------------------
  *  Next GP and session times
  * ------------------------------------------------------------------------- */
@@ -159,17 +232,46 @@ static void aggiungiSessione(F1Dati &d, const char *nome, JsonObject s)
     F1Sessione &x = d.sessioni[d.nSessioni++];
     snprintf(x.nome, sizeof(x.nome), "%s", nome);
     x.inizio = t;
+    x.durataMin = 0;
+}
+
+/* no race scheduled by Jolpica: the next known key event, if any */
+static void prossimoNoto(F1Dati &d)
+{
+    const time_t ora = time(nullptr);
+    for (const EventoNoto &e : EVENTI_NOTI) {
+        time_t ultima = 0;
+        for (const SessioneNota &s : e.s) {
+            if (s.nome == nullptr) break;
+            const time_t t = parseIsoUtc(s.iso) + (time_t)(s.durataMin ? s.durataMin : 180) * 60;
+            if (t > ultima) ultima = t;
+        }
+        if (ultima <= ora) continue;
+        snprintf(d.prossimoNome, sizeof(d.prossimoNome), "%s", e.nome);
+        snprintf(d.prossimoLuogo, sizeof(d.prossimoLuogo), "%s", e.luogo);
+        d.nSessioni = 0;
+        for (const SessioneNota &s : e.s) {
+            if (s.nome == nullptr || d.nSessioni >= 6) break;
+            F1Sessione &x = d.sessioni[d.nSessioni++];
+            snprintf(x.nome, sizeof(x.nome), "%s", s.nome);
+            x.inizio = parseIsoUtc(s.iso);
+            x.durataMin = s.durataMin;
+        }
+        d.prossimoStimato = true;
+        return;
+    }
 }
 
 static bool leggiProssimo(F1Dati &d)
 {
     JsonDocument doc(PSRAM_JSON);
-    if (!scarica("next.json", doc, nullptr)) return false;
+    if (!scarica("current/next.json", doc, nullptr)) return false;
     d.nSessioni = 0;
     d.prossimoNome[0] = 0;
     d.prossimoLuogo[0] = 0;
+    d.prossimoStimato = false;
     JsonObject g = doc["MRData"]["RaceTable"]["Races"][0];
-    if (g.isNull()) return true;   /* season over: no GP scheduled */
+    if (g.isNull()) { prossimoNoto(d); return true; }   /* off-season: known key dates */
 
     char nome[64];
     copia(nome, sizeof(nome), g["raceName"] | "");
@@ -199,6 +301,7 @@ static bool leggiProssimo(F1Dati &d)
             F1Sessione &x = d.sessioni[d.nSessioni++];
             snprintf(x.nome, sizeof(x.nome), "RACE");
             x.inizio = t;
+            x.durataMin = 0;
         }
     }
     /* in chronological order (the sprint weekend mixes up the order) */
@@ -209,6 +312,55 @@ static bool leggiProssimo(F1Dati &d)
         d.sessioni[j + 1] = x;
     }
     return true;
+}
+
+/* ---------------------------------------------------------------------------
+ *  Cache in NVS: the last good data, so the screens are filled at boot
+ * ------------------------------------------------------------------------- */
+static uint32_t s_crcSalvato = 0;
+
+static uint32_t crcDati(const F1Dati &d)
+{
+    /* FNV-1a over everything but the counters that change on every poll */
+    F1Dati c;
+    memcpy(&c, &d, sizeof(c));
+    c.versione = 0;
+    c.ok = false;
+    const uint8_t *b = reinterpret_cast<const uint8_t *>(&c);
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < sizeof(c); ++i) { h ^= b[i]; h *= 16777619u; }
+    return h;
+}
+
+void f1CaricaCache()
+{
+    if (s_nuovo == nullptr) s_nuovo = static_cast<F1Dati *>(heap_caps_calloc(1, sizeof(F1Dati), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (s_nuovo == nullptr) return;
+    Preferences p;
+    if (!p.begin("f1cache", true)) return;
+    const size_t n = p.getBytesLength("dati");
+    if (n == sizeof(F1Dati) && p.getBytes("dati", s_nuovo, sizeof(F1Dati)) == sizeof(F1Dati)) {
+        s_crcSalvato = crcDati(*s_nuovo);
+        if (dataLock(1000)) {
+            s_nuovo->versione = g_f1->versione + 1;
+            s_nuovo->ok = true;
+            memcpy(g_f1, s_nuovo, sizeof(F1Dati));
+            dataUnlock();
+        }
+        Serial.printf("[F1] cache: %u drivers, last race %s\n", s_nuovo->nPiloti, s_nuovo->garaNome);
+    }
+    p.end();
+}
+
+static void salvaCache(const F1Dati &d)
+{
+    const uint32_t crc = crcDati(d);
+    if (crc == s_crcSalvato) return;           /* unchanged: no flash write */
+    Preferences p;
+    if (!p.begin("f1cache", false)) return;
+    if (p.putBytes("dati", &d, sizeof(F1Dati)) == sizeof(F1Dati)) s_crcSalvato = crc;
+    p.end();
+    Serial.println("[F1] cache saved");
 }
 
 /* ---------------------------------------------------------------------------
@@ -234,9 +386,10 @@ static bool pollF1Once()
         memcpy(g_f1, s_nuovo, sizeof(F1Dati));
         dataUnlock();
     }
-    Serial.printf("[F1] Jolpica %s: %u drivers, %u teams, last race %s, next %s\n",
+    Serial.printf("[F1] Jolpica %s: %u drivers, %u teams, last race %s, next %s%s\n",
                   ok ? "ok" : "partial", s_nuovo->nPiloti, s_nuovo->nTeam,
-                  s_nuovo->garaNome, s_nuovo->prossimoNome);
+                  s_nuovo->garaNome, s_nuovo->prossimoNome, s_nuovo->prossimoStimato ? " (known dates)" : "");
+    if (ok) salvaCache(*s_nuovo);
     return ok;
 }
 
@@ -260,7 +413,7 @@ static bool garaAppenaFinita()
 void f1Task(void *arg)
 {
     (void)arg;
-    s_nuovo = static_cast<F1Dati *>(heap_caps_calloc(1, sizeof(F1Dati), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (s_nuovo == nullptr) s_nuovo = static_cast<F1Dati *>(heap_caps_calloc(1, sizeof(F1Dati), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (s_nuovo == nullptr) s_nuovo = static_cast<F1Dati *>(calloc(1, sizeof(F1Dati)));
 
     uint32_t ultimo = 0;
