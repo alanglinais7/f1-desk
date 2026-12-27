@@ -12,6 +12,7 @@
 static volatile bool s_richiesta = false;
 static char          s_stato[80] = "Not checked yet";
 static portMUX_TYPE  s_mux = portMUX_INITIALIZER_UNLOCKED;
+static bool s_rinvioLive = false;   /* the last check put the install off for a live session */
 
 static constexpr uint32_t PRIMO_CONTROLLO_MS = 120000;          /* 2 min after boot */
 static constexpr uint32_t INTERVALLO_MS      = 24UL * 3600000UL; /* then once a day */
@@ -90,6 +91,7 @@ static void togliAvviso()
 /* returns true when a newer version was found but the install was put off */
 static bool controlla()
 {
+    s_rinvioLive = false;
     stato("Checking GitHub for updates...");
     String body;
     const int code = httpGet(OTA_VERSION_URL, body);
@@ -105,6 +107,7 @@ static bool controlla()
     }
     if (f1LiveSessioneAttiva()) {
         stato("v%s available: installing after the live session", body.c_str());
+        s_rinvioLive = true;
         return true;
     }
 
@@ -154,12 +157,19 @@ void otaTask(void *arg)
             }
             confermata = true;
         }
-        const bool ora = s_richiesta || (millis() - avvio >= prossimo && (!fatto || millis() - ultimo >= attesa));
+        const bool manuale = s_richiesta;
+        const bool ora = manuale || (millis() - avvio >= prossimo && (!fatto || millis() - ultimo >= attesa));
         if (ora && reteOk()) {
-            s_richiesta = false;
             fatto = true;
             prossimo = 0;
-            attesa = controlla() ? RIPROVA_MS : INTERVALLO_MS;
+            if (!manuale && s_rinvioLive && f1LiveSessioneAttiva()) {
+                /* s_richiesta is left alone here: a press that lands after
+                 * 'manuale' was read stays pending for the next pass */
+                attesa = RIPROVA_MS;            /* still live: the update waits, no need to ask GitHub again */
+            } else {
+                s_richiesta = false;
+                attesa = controlla() ? RIPROVA_MS : INTERVALLO_MS;
+            }
             ultimo = millis();
         }
         vTaskDelay(pdMS_TO_TICKS(1000));

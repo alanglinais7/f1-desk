@@ -611,7 +611,7 @@ static lv_obj_t *s_elTit       = nullptr;
 struct RigaElenco { lv_obj_t *pos, *bar, *tla, *gomma, *gap, *tocco; };
 static RigaElenco s_el[ELENCO_RIGHE];
 
-static lv_point_precise_t s_pts[TRK_MAX + 1];
+static lv_point_precise_t *s_pts = nullptr;   /* TRK_MAX + 1 points, PSRAM: lv_line keeps this pointer */
 static int16_t   *s_tx = nullptr, *s_ty = nullptr;    /* copy of the outline */
 static uint16_t  *s_tt = nullptr;
 static uint16_t   s_tn = 0, s_tGiro = 1;
@@ -733,6 +733,7 @@ static void creaMappa(lv_obj_t *pg)
     s_tx = static_cast<int16_t *>(heap_caps_calloc(TRK_MAX, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     s_ty = static_cast<int16_t *>(heap_caps_calloc(TRK_MAX, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     s_tt = static_cast<uint16_t *>(heap_caps_calloc(TRK_MAX, sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    s_pts = static_cast<lv_point_precise_t *>(heap_caps_calloc(TRK_MAX + 1, sizeof(lv_point_precise_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
 
     s_mappa = uiCard(pg, MAPPA_X, MAPPA_Y, MAPPA_W, MAPPA_H);
     lv_obj_set_style_pad_all(s_mappa, 0, 0);
@@ -788,7 +789,7 @@ static void creaMappa(lv_obj_t *pg)
 
 static void aggiornaMappa(bool forza)
 {
-    if (s_tx == nullptr || s_ty == nullptr || s_tt == nullptr) return;
+    if (s_tx == nullptr || s_ty == nullptr || s_tt == nullptr || s_pts == nullptr) return;
     bool nuovaSagoma = false, nuoviDati = false;
     if (!dataLock(30)) return;
     if (forza || g_trk->versione != s_trkVer) {
