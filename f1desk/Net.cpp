@@ -19,6 +19,7 @@
  * triggers the core 0 watchdog (verified with addr2line on 04/10/2026). */
 static bool leggiRigaHttp(NetworkClient &s, char *buf, size_t n)
 {
+    if (n == 0) return false;
     size_t i = 0;
     uint32_t t0 = millis();
     while (millis() - t0 < WEB_HTTP_TIMEOUT_MS) {
@@ -39,6 +40,7 @@ static bool leggiRigaHttp(NetworkClient &s, char *buf, size_t n)
             vTaskDelay(pdMS_TO_TICKS(2));
         }
     }
+    buf[i] = 0;
     return false;
 }
 
@@ -72,9 +74,16 @@ static bool leggiBlocco(NetworkClient &s, String &out, long quanti)
  * internal RAM, which on the ESP32-S3 is shared with the WiFi stack. */
 static SemaphoreHandle_t s_reteMutex = nullptr;
 
-bool reteLock(uint32_t timeoutMs)
+/* called once from setup(), before any task starts: creating the mutex lazily
+ * would let two tasks each create (and hold) a different one */
+void reteInit()
 {
     if (s_reteMutex == nullptr) s_reteMutex = xSemaphoreCreateMutex();
+}
+
+bool reteLock(uint32_t timeoutMs)
+{
+    if (s_reteMutex == nullptr) return false;
     return xSemaphoreTake(s_reteMutex, pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
 }
 

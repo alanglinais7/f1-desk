@@ -42,6 +42,7 @@ static bool     g_lvglReady = false;
 static char     g_touchStatus[72] = "Touch: NO";
 static uint32_t g_lastActivityMs = 0;
 static bool     g_screenOn = true;
+static bool     g_attendiRilascio = false;  /* a touch woke the screen: ignore it until the finger lifts */
 /* the backlight is on/off only on this board: "brightness" is kept for the
  * settings page and the API, but any value above 0 means on */
 static volatile uint8_t  g_luminosita = 100;
@@ -127,7 +128,10 @@ static void lvTouchReadCb(lv_indev_t *indev, lv_indev_data_t *data)
     if (g_touch == nullptr) return;
 
     TouchPoint points[1];
-    if (g_touch->readPoints(points, 1, 0) <= 0) return;
+    if (g_touch->readPoints(points, 1, 0) <= 0) {
+        g_attendiRilascio = false;
+        return;
+    }
 
     int32_t x = points[0].x;
     int32_t y = points[0].y;
@@ -137,13 +141,15 @@ static void lvTouchReadCb(lv_indev_t *indev, lv_indev_data_t *data)
     x = constrain(x, 0, SCREEN_WIDTH  - 1);
     y = constrain(y, 0, SCREEN_HEIGHT - 1);
 
-    /* First touch with the screen off: it only wakes up, it does not navigate */
+    /* Touch with the screen off: it only wakes up, it does not navigate. The
+     * wake tap is ignored (reported as released) until the finger lifts, so
+     * nothing under it gets pressed or clicked */
+    g_lastActivityMs = millis();
     if (!g_screenOn) {
         setScreenOn(true);
-        g_lastActivityMs = millis();
-        return;
+        g_attendiRilascio = true;
     }
-    g_lastActivityMs = millis();
+    if (g_attendiRilascio) return;
 
     data->state   = LV_INDEV_STATE_PRESSED;
     data->point.x = (int16_t)x;
@@ -194,13 +200,13 @@ static void lvglTask(void *arg)
     uint32_t ultimoControllo = 0;
     while (true) {
         uint32_t waitMs = 10;
-        if (g_lvglMutex != nullptr && xSemaphoreTake(g_lvglMutex, portMAX_DELAY) == pdTRUE) {
+        if (g_lvglMutex != nullptr && xSemaphoreTakeRecursive(g_lvglMutex, portMAX_DELAY) == pdTRUE) {
             waitMs = lv_timer_handler();
             if (millis() - ultimoControllo >= 500) {
                 ultimoControllo = millis();
                 gestisciSchermo();
             }
-            xSemaphoreGive(g_lvglMutex);
+            xSemaphoreGiveRecursive(g_lvglMutex);
         }
         waitMs = constrain(waitMs, 10U, 50U);
         vTaskDelay(pdMS_TO_TICKS(waitMs));
@@ -239,7 +245,10 @@ bool initBoardLvgl()
     lv_init();
     lv_tick_set_cb(lvTickMillis);
 
-    g_lvglMutex = xSemaphoreCreateMutex();
+    /* recursive: LVGL event callbacks run inside lv_timer_handler() with the
+     * lock held, and some of them call code that takes the lock again
+     * (e.g. impostazioniApplica() from the Setup screen) */
+    g_lvglMutex = xSemaphoreCreateRecursiveMutex();
     if (g_lvglMutex == nullptr) return false;
 
     lv_display_t *display = lv_display_create(SCREEN_WIDTH, SCREEN_HEIGHT);
@@ -293,12 +302,12 @@ bool lvglLock(int timeoutMs)
 {
     if (g_lvglMutex == nullptr) return false;
     const TickType_t ticks = timeoutMs < 0 ? portMAX_DELAY : pdMS_TO_TICKS(timeoutMs);
-    return xSemaphoreTake(g_lvglMutex, ticks) == pdTRUE;
+    return xSemaphoreTakeRecursive(g_lvglMutex, ticks) == pdTRUE;
 }
 
 void lvglUnlock()
 {
-    if (g_lvglMutex != nullptr) xSemaphoreGive(g_lvglMutex);
+    if (g_lvglMutex != nullptr) xSemaphoreGiveRecursive(g_lvglMutex);
 }
 
 bool        isLvglReady()       { return g_lvglReady; }

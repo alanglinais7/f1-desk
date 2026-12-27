@@ -11,6 +11,7 @@
  *  key dates below. The last good data is kept in NVS, so the screens are
  *  filled straight away at boot, even without internet.
  * ========================================================================== */
+#include <stddef.h>
 #include <ArduinoJson.h>
 #include "PsramJson.h"
 #include <HTTPClient.h>
@@ -319,16 +320,20 @@ static bool leggiProssimo(F1Dati &d)
  * ------------------------------------------------------------------------- */
 static uint32_t s_crcSalvato = 0;
 
+/* The hash stops at "versione": "versione" and "ok" must stay the last two
+ * members of F1Dati, otherwise anything added after them is not hashed. */
+static_assert(offsetof(F1Dati, ok) == offsetof(F1Dati, versione) + sizeof(uint32_t),
+              "F1Dati: 'ok' must follow 'versione' directly (see crcDati)");
+static_assert(sizeof(F1Dati) - offsetof(F1Dati, ok) <= alignof(F1Dati),
+              "F1Dati: 'versione' and 'ok' must be the last members (see crcDati)");
+
 static uint32_t crcDati(const F1Dati &d)
 {
-    /* FNV-1a over everything but the counters that change on every poll */
-    F1Dati c;
-    memcpy(&c, &d, sizeof(c));
-    c.versione = 0;
-    c.ok = false;
-    const uint8_t *b = reinterpret_cast<const uint8_t *>(&c);
+    /* FNV-1a over everything but the counters that change on every poll,
+     * hashed in place: a copy of F1Dati (~5 KB) would not fit the task stacks */
+    const uint8_t *b = reinterpret_cast<const uint8_t *>(&d);
     uint32_t h = 2166136261u;
-    for (size_t i = 0; i < sizeof(c); ++i) { h ^= b[i]; h *= 16777619u; }
+    for (size_t i = 0; i < offsetof(F1Dati, versione); ++i) { h ^= b[i]; h *= 16777619u; }
     return h;
 }
 

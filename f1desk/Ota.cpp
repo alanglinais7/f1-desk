@@ -15,6 +15,7 @@ static portMUX_TYPE  s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static constexpr uint32_t PRIMO_CONTROLLO_MS = 120000;          /* 2 min after boot */
 static constexpr uint32_t INTERVALLO_MS      = 24UL * 3600000UL; /* then once a day */
+static constexpr uint32_t RIPROVA_MS         = 15UL * 60000UL;   /* sooner when an install was put off */
 static constexpr uint32_t CONFERMA_MS        = 60000;            /* a new version is good after 1 min */
 
 void otaControllaOra() { s_richiesta = true; }
@@ -51,12 +52,16 @@ static long numeroVersione(const char *v)
     return a * 10000 + b * 100 + c;
 }
 
+static lv_obj_t *s_avviso = nullptr;    /* the update notice, while it is on screen */
+
 /* full-screen notice while installing: writing flash makes the screen glitch,
  * so say clearly what is happening and not to unplug */
 static void avvisoAggiornamento(const char *versione)
 {
     if (!lvglLock(2000)) return;
+    if (s_avviso != nullptr) lv_obj_delete(s_avviso);   /* one left over from a failed removal */
     lv_obj_t *p = lv_obj_create(lv_layer_top());
+    s_avviso = p;
     lv_obj_set_size(p, UI_W, UI_H);
     lv_obj_set_style_bg_color(p, C_BG, 0);
     lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
@@ -73,28 +78,38 @@ static void avvisoAggiornamento(const char *versione)
     vTaskDelay(pdMS_TO_TICKS(500));      /* let it be drawn before flash writes start */
 }
 
-static void controlla()
+/* take the notice down again when the install ends without a restart */
+static void togliAvviso()
+{
+    if (s_avviso == nullptr || !lvglLock(2000)) return;
+    lv_obj_delete(s_avviso);
+    s_avviso = nullptr;
+    lvglUnlock();
+}
+
+/* returns true when a newer version was found but the install was put off */
+static bool controlla()
 {
     stato("Checking GitHub for updates...");
     String body;
     const int code = httpGet(OTA_VERSION_URL, body);
     if (code != 200) {
         stato(code == 404 ? "No release on GitHub yet (v" FW_VERSION ")" : "Couldn't reach GitHub (%d)", code);
-        return;
+        return false;
     }
     body.trim();
-    if (body.length() == 0 || body.length() > 16) { stato("Unreadable version.txt"); return; }
+    if (body.length() == 0 || body.length() > 16) { stato("Unreadable version.txt"); return false; }
     if (numeroVersione(body.c_str()) <= numeroVersione(FW_VERSION)) {
         stato("Up to date (v" FW_VERSION ")");
-        return;
+        return false;
     }
     if (f1LiveSessioneAttiva()) {
         stato("v%s available: installing after the live session", body.c_str());
-        return;
+        return true;
     }
 
     stato("Installing v%s...", body.c_str());
-    if (!reteLock(120000)) { stato("Network busy, will retry"); return; }
+    if (!reteLock(120000)) { stato("Network busy, will retry"); return true; }
     avvisoAggiornamento(body.c_str());
 
     NetworkClientSecure tls;
@@ -115,6 +130,8 @@ static void controlla()
         stato("Up to date (v" FW_VERSION ")");
     }
     /* HTTP_UPDATE_OK: the board restarts by itself */
+    togliAvviso();
+    return false;
 }
 
 void otaTask(void *arg)
@@ -125,6 +142,7 @@ void otaTask(void *arg)
     uint32_t prossimo = PRIMO_CONTROLLO_MS;
     bool     fatto = false;          /* checked at least once */
     uint32_t ultimo = 0;
+    uint32_t attesa = INTERVALLO_MS; /* until the next periodic check */
     while (true) {
         /* rollback protection: mark this version good once it has run a minute */
         if (!confermata && millis() - avvio >= CONFERMA_MS) {
@@ -136,12 +154,12 @@ void otaTask(void *arg)
             }
             confermata = true;
         }
-        const bool ora = s_richiesta || (millis() - avvio >= prossimo && (!fatto || millis() - ultimo >= INTERVALLO_MS));
+        const bool ora = s_richiesta || (millis() - avvio >= prossimo && (!fatto || millis() - ultimo >= attesa));
         if (ora && reteOk()) {
             s_richiesta = false;
             fatto = true;
             prossimo = 0;
-            controlla();
+            attesa = controlla() ? RIPROVA_MS : INTERVALLO_MS;
             ultimo = millis();
         }
         vTaskDelay(pdMS_TO_TICKS(1000));

@@ -76,6 +76,7 @@ static bool leggiEsatti(NetworkClientSecure &c, uint8_t *buf, size_t n, uint32_t
 
 static bool leggiRiga(NetworkClientSecure &c, char *buf, size_t n, uint32_t timeoutMs)
 {
+    if (n == 0) return false;
     size_t i = 0;
     uint32_t t0 = millis();
     while (true) {
@@ -91,7 +92,7 @@ static bool leggiRiga(NetworkClientSecure &c, char *buf, size_t n, uint32_t time
             if (i + 1 < n) buf[i++] = (char)ch;
         } else {
             if (!c.connected()) { buf[i] = 0; return i > 0; }
-            if (millis() - t0 > timeoutMs) return false;
+            if (millis() - t0 > timeoutMs) { buf[i] = 0; return false; }
             vTaskDelay(1);
         }
     }
@@ -306,7 +307,7 @@ static bool connettiInterno()
     req += "\r\n";
     s_cli.print(req);
 
-    char riga[300];
+    char riga[300] = "";
     if (!leggiRiga(s_cli, riga, sizeof(riga), 10000) || strstr(riga, " 101") == nullptr) {
         Serial.printf("[F1LIVE] upgrade refused: %s\n", riga);
         s_cli.stop();

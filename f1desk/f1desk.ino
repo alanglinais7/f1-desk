@@ -38,6 +38,7 @@ void setup()
     Serial.println("=== f1desk v" FW_VERSION " ===");
 
     initDataModel();
+    reteInit();                  /* network mutex, before any task can use it */
     impostazioniCarica();
     notifyInit();
     f1CaricaCache();             /* last good standings: screens filled at once */

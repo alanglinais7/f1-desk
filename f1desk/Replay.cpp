@@ -29,7 +29,7 @@ const uint8_t N_REPLAY = sizeof(REPLAY_GARE) / sizeof(REPLAY_GARE[0]);
 #define API "https://api.openf1.org/v1/"
 static constexpr uint8_t  MAX_PIL   = 24;
 static constexpr uint8_t  MAX_GIRI  = 90;
-static constexpr int      MAX_EV    = 4000;
+static constexpr int      MAX_EV    = 8000;
 static constexpr int      MAX_RC    = 160;
 static constexpr int      MAX_STINT = 160;
 static constexpr int64_t  PRIMA_VIA_MS  = 60000;    /* show the grid for a minute */
@@ -89,7 +89,14 @@ void replayAvvia(uint8_t gara)   { if (gara < N_REPLAY) s_richiesta = (int8_t)ga
 void replayFerma()               { s_richiestaFerma = true; }
 void replayVaiFinale()           { s_richiestaFinale = true; }
 void replayDaCapo()              { s_richiestaDaCapo = true; }
-void replaySetVelocita(uint8_t v){ s_velocita = (v == 4 || v == 16) ? v : 1; }
+void replaySetVelocita(uint8_t v)
+{
+    const uint8_t vel = (v == 4 || v == 16) ? v : 1;
+    s_velocita = vel;
+    portENTER_CRITICAL(&s_mux);
+    s_stato.velocita = vel;   /* so the UI highlight follows even when no replay runs */
+    portEXIT_CRITICAL(&s_mux);
+}
 
 void replayStato(StatoReplay &out)
 {
@@ -226,9 +233,12 @@ static int indicePilota(int num)
     return -1;
 }
 
+static int s_evPersi = 0;              /* events dropped because ev[] was full */
+
 static void aggiungiEv(int64_t t, uint8_t tipo, int pil, int32_t v, uint16_t w)
 {
-    if (t == 0 || G->nEv >= MAX_EV) return;
+    if (t == 0) return;
+    if (G->nEv >= MAX_EV) { s_evPersi++; return; }
     G->ev[G->nEv++] = { t, v, w, tipo, (uint8_t)(pil < 0 ? 255 : pil) };
 }
 
@@ -414,20 +424,16 @@ static bool caricaGara(uint8_t idx)
 {
     const GaraReplay &gr = REPLAY_GARE[idx];
     memset(G, 0, sizeof(Gara));
+    s_evPersi = 0;
 
     if (!richiesta("drivers", gr.sessione, { "driver_number", "name_acronym", "last_name", "team_name", "team_colour" },
                    suPilota, "drivers")) return false;
     if (G->nPil == 0) { stato(REPLAY_ERRORE, "No drivers for this race"); return false; }
     if (!richiesta("laps", gr.sessione, { "driver_number", "lap_number", "date_start", "lap_duration" },
                    suGiro, "laps")) return false;
-    if (!richiesta("position", gr.sessione, { "date", "driver_number", "position" }, suPosizione, "positions")) return false;
-    if (!richiesta("stints", gr.sessione, { "driver_number", "lap_start", "lap_end", "compound", "tyre_age_at_start" },
-                   suStint, "tyres")) return false;
-    if (!richiesta("pit", gr.sessione, { "date", "driver_number", "pit_duration" }, suPit, "pit stops")) return false;
-    if (!richiesta("race_control", gr.sessione, { "date", "lap_number", "category", "flag", "scope", "message" },
-                   suDirezione, "race control")) return false;
 
-    /* lap crossings: the end of lap g is the start of lap g+1 */
+    /* lap crossings first: the end of lap g is the start of lap g+1. They and the start go into ev[]
+       before the position feed, so a full buffer can only drop the less essential events */
     G->via = 0;
     int vincitore = -1;
     for (uint8_t i = 0; i < G->nPil; ++i) {
@@ -454,9 +460,18 @@ static bool caricaGara(uint8_t idx)
     aggiungiEv(G->via, EV_VIA, -1, 0, 0);
     G->inizio = G->via - PRIMA_VIA_MS;
     G->fine += DOPO_FINE_MS;
+
+    if (!richiesta("position", gr.sessione, { "date", "driver_number", "position" }, suPosizione, "positions")) return false;
+    if (!richiesta("stints", gr.sessione, { "driver_number", "lap_start", "lap_end", "compound", "tyre_age_at_start" },
+                   suStint, "tyres")) return false;
+    if (!richiesta("pit", gr.sessione, { "date", "driver_number", "pit_duration" }, suPit, "pit stops")) return false;
+    if (!richiesta("race_control", gr.sessione, { "date", "lap_number", "category", "flag", "scope", "message" },
+                   suDirezione, "race control")) return false;
+
     qsort(G->ev, G->nEv, sizeof(Ev), confronta);
     Serial.printf("[REPLAY] %s: %u drivers, %u laps, %d events, %d messages, winner %s\n", gr.nome, G->nPil,
                   G->giriTot, G->nEv, G->nRc, vincitore >= 0 ? G->pil[vincitore].tla : "?");
+    if (s_evPersi > 0) Serial.printf("[REPLAY] event buffer full: %d events dropped\n", s_evPersi);
 
     /* map: own outline from OpenF1 (falls back to "not available") */
     int maxIdx = -1;
