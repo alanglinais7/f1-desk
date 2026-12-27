@@ -26,5 +26,6 @@ bool f1LiveSessioneAttiva();
 bool reteOk();
 
 /* only one HTTPS/TLS connection opened at a time */
+void reteInit();             /* creates the network mutex: call in setup() before the tasks */
 bool reteLock(uint32_t timeoutMs);
 void reteUnlock();

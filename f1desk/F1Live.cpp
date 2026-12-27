@@ -52,6 +52,9 @@ static char     s_leader[4] = "";
  * outside the data lock */
 static volatile uint16_t s_trkDaCaricare = 0;
 static uint32_t          s_trkRiprovaMs  = 0;
+static constexpr size_t TRK_BLOB_BYTES = (3 + 3 * TRK_MAX) * sizeof(int16_t);
+static int16_t   *s_trkBlob = nullptr;   /* NVS blob scratch (load and save), PSRAM */
+static Tracciato *s_trkTmp  = nullptr;   /* outline being loaded, PSRAM */
 
 /* ===========================================================================
  *  Socket: read with timeout
@@ -76,6 +79,7 @@ static bool leggiEsatti(NetworkClientSecure &c, uint8_t *buf, size_t n, uint32_t
 
 static bool leggiRiga(NetworkClientSecure &c, char *buf, size_t n, uint32_t timeoutMs)
 {
+    if (n == 0) return false;
     size_t i = 0;
     uint32_t t0 = millis();
     while (true) {
@@ -91,7 +95,7 @@ static bool leggiRiga(NetworkClientSecure &c, char *buf, size_t n, uint32_t time
             if (i + 1 < n) buf[i++] = (char)ch;
         } else {
             if (!c.connected()) { buf[i] = 0; return i > 0; }
-            if (millis() - t0 > timeoutMs) return false;
+            if (millis() - t0 > timeoutMs) { buf[i] = 0; return false; }
             vTaskDelay(1);
         }
     }
@@ -306,7 +310,7 @@ static bool connettiInterno()
     req += "\r\n";
     s_cli.print(req);
 
-    char riga[300];
+    char riga[300] = "";
     if (!leggiRiga(s_cli, riga, sizeof(riga), 10000) || strstr(riga, " 101") == nullptr) {
         Serial.printf("[F1LIVE] upgrade refused: %s\n", riga);
         s_cli.stop();
@@ -420,8 +424,9 @@ static F1LivePilota *pilota(F1Live &L, const char *num, bool crea)
 static void ordinaPiloti(F1Live &L)
 {
     for (uint8_t i = 1; i < L.n; ++i) {
+        const uint8_t kx = L.p[i].pos == 0 ? 255 : L.p[i].pos;
+        if ((L.p[i - 1].pos == 0 ? 255 : L.p[i - 1].pos) <= kx) continue;   /* already in place */
         F1LivePilota x = L.p[i];
-        const uint8_t kx = x.pos == 0 ? 255 : x.pos;
         int j = i - 1;
         while (j >= 0 && (L.p[j].pos == 0 ? 255 : L.p[j].pos) > kx) { L.p[j + 1] = L.p[j]; --j; }
         L.p[j + 1] = x;
@@ -680,15 +685,14 @@ static void applicaGomme(F1Live &L, JsonObject o)
  * the cars on the track starting from their last crossing of the line.
  * Saved in NVS (namespace "sport_trk2", key "c<circuit>"):
  * blob = n, tempiVeri, tGiro, x[n], y[n], t[n] (all 16-bit).                */
-static bool caricaDaNvs(uint16_t chiave, Tracciato &T)
+static bool caricaDaNvs(uint16_t chiave, Tracciato &T, int16_t *buf)
 {
-    static int16_t buf[3 + 3 * TRK_MAX];
     char k[12];
     snprintf(k, sizeof(k), "c%u", chiave);
     size_t letti = 0;
     Preferences p;
     if (p.begin("sport_trk2", true)) {
-        if (p.isKey(k)) letti = p.getBytes(k, buf, sizeof(buf));
+        if (p.isKey(k)) letti = p.getBytes(k, buf, TRK_BLOB_BYTES);
         p.end();
     }
     if (letti < 6) return false;
@@ -704,9 +708,8 @@ static bool caricaDaNvs(uint16_t chiave, Tracciato &T)
     return true;
 }
 
-static void salvaInNvs(const Tracciato &T)
+static void salvaInNvs(const Tracciato &T, int16_t *buf)
 {
-    static int16_t buf[3 + 3 * TRK_MAX];
     const uint16_t n = T.n;
     buf[0] = (int16_t)n;
     buf[1] = T.tempiVeri ? 1 : 0;
@@ -777,15 +780,25 @@ static bool scaricaDaMultiViewer(uint16_t chiave, Tracciato &T)
 
 static void caricaTracciato(uint16_t chiave)
 {
-    static Tracciato tmp;           /* ~5 KB, off the task stack */
-    memset(&tmp, 0, sizeof(tmp));
+    /* ~5 KB outline + ~4.8 KB NVS blob: in PSRAM (off the task stack and out of
+     * internal .bss), allocated on first use and never freed */
+    if (s_trkTmp == nullptr)  s_trkTmp  = static_cast<Tracciato *>(heap_caps_malloc(sizeof(Tracciato), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (s_trkBlob == nullptr) s_trkBlob = static_cast<int16_t *>(heap_caps_malloc(TRK_BLOB_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (s_trkTmp == nullptr || s_trkBlob == nullptr) {
+        Serial.printf("[F1LIVE] circuit %u: no PSRAM for the outline, retrying in 10 min\n", chiave);
+        s_trkDaCaricare = chiave;
+        s_trkRiprovaMs = millis() | 1;
+        return;
+    }
+    Tracciato &tmp = *s_trkTmp;
+    memset(&tmp, 0, sizeof(Tracciato));
     tmp.chiave = chiave;
-    bool ok = caricaDaNvs(chiave, tmp);
+    bool ok = caricaDaNvs(chiave, tmp, s_trkBlob);
     if (ok) {
         Serial.printf("[F1LIVE] circuit %u: outline loaded from NVS (%u points)\n", chiave, tmp.n);
     } else {
         ok = scaricaDaMultiViewer(chiave, tmp);
-        if (ok) salvaInNvs(tmp);
+        if (ok) salvaInNvs(tmp, s_trkBlob);
     }
     if (!ok) {
         Serial.printf("[F1LIVE] circuit %u: outline not available, retrying in 10 min\n", chiave);
@@ -932,6 +945,7 @@ void f1LiveTask(void *arg)
     uint32_t ultimoPing = 0;
     uint32_t ultimoMsg = 0;
     uint32_t connessoDa = 0;
+    uint32_t ultimaFinestra = 0;
 
     /* let football and Jolpica start first */
     vTaskDelay(pdMS_TO_TICKS(15000));
@@ -1003,12 +1017,16 @@ void f1LiveTask(void *arg)
             attesa = 2000;
             continue;
         }
-        /* outside sessions: once the state is read, close and check again later */
-        if (millis() - connessoDa >= 45000 && !inFinestra()) {
-            chiudi();
-            ultimoTentativo = millis();
-            attesa = F1_LIVE_CONTROLLO_MS;
-            continue;
+        /* outside sessions: once the state is read, close and check again later
+         * (checked every 5 s: inFinestra() takes the data lock) */
+        if (millis() - connessoDa >= 45000 && millis() - ultimaFinestra >= 5000) {
+            ultimaFinestra = millis();
+            if (!inFinestra()) {
+                chiudi();
+                ultimoTentativo = millis();
+                attesa = F1_LIVE_CONTROLLO_MS;
+                continue;
+            }
         }
         vTaskDelay(pdMS_TO_TICKS(20));
     }

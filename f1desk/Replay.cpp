@@ -29,7 +29,7 @@ const uint8_t N_REPLAY = sizeof(REPLAY_GARE) / sizeof(REPLAY_GARE[0]);
 #define API "https://api.openf1.org/v1/"
 static constexpr uint8_t  MAX_PIL   = 24;
 static constexpr uint8_t  MAX_GIRI  = 90;
-static constexpr int      MAX_EV    = 4000;
+static constexpr int      MAX_EV    = 8000;
 static constexpr int      MAX_RC    = 160;
 static constexpr int      MAX_STINT = 160;
 static constexpr int64_t  PRIMA_VIA_MS  = 60000;    /* show the grid for a minute */
@@ -89,7 +89,14 @@ void replayAvvia(uint8_t gara)   { if (gara < N_REPLAY) s_richiesta = (int8_t)ga
 void replayFerma()               { s_richiestaFerma = true; }
 void replayVaiFinale()           { s_richiestaFinale = true; }
 void replayDaCapo()              { s_richiestaDaCapo = true; }
-void replaySetVelocita(uint8_t v){ s_velocita = (v == 4 || v == 16) ? v : 1; }
+void replaySetVelocita(uint8_t v)
+{
+    const uint8_t vel = (v == 4 || v == 16) ? v : 1;
+    s_velocita = vel;
+    portENTER_CRITICAL(&s_mux);
+    s_stato.velocita = vel;   /* so the UI highlight follows even when no replay runs */
+    portEXIT_CRITICAL(&s_mux);
+}
 
 void replayStato(StatoReplay &out)
 {
@@ -226,9 +233,12 @@ static int indicePilota(int num)
     return -1;
 }
 
+static int s_evPersi = 0;              /* events dropped because ev[] was full */
+
 static void aggiungiEv(int64_t t, uint8_t tipo, int pil, int32_t v, uint16_t w)
 {
-    if (t == 0 || G->nEv >= MAX_EV) return;
+    if (t == 0) return;
+    if (G->nEv >= MAX_EV) { s_evPersi++; return; }
     G->ev[G->nEv++] = { t, v, w, tipo, (uint8_t)(pil < 0 ? 255 : pil) };
 }
 
@@ -414,20 +424,16 @@ static bool caricaGara(uint8_t idx)
 {
     const GaraReplay &gr = REPLAY_GARE[idx];
     memset(G, 0, sizeof(Gara));
+    s_evPersi = 0;
 
     if (!richiesta("drivers", gr.sessione, { "driver_number", "name_acronym", "last_name", "team_name", "team_colour" },
                    suPilota, "drivers")) return false;
     if (G->nPil == 0) { stato(REPLAY_ERRORE, "No drivers for this race"); return false; }
     if (!richiesta("laps", gr.sessione, { "driver_number", "lap_number", "date_start", "lap_duration" },
                    suGiro, "laps")) return false;
-    if (!richiesta("position", gr.sessione, { "date", "driver_number", "position" }, suPosizione, "positions")) return false;
-    if (!richiesta("stints", gr.sessione, { "driver_number", "lap_start", "lap_end", "compound", "tyre_age_at_start" },
-                   suStint, "tyres")) return false;
-    if (!richiesta("pit", gr.sessione, { "date", "driver_number", "pit_duration" }, suPit, "pit stops")) return false;
-    if (!richiesta("race_control", gr.sessione, { "date", "lap_number", "category", "flag", "scope", "message" },
-                   suDirezione, "race control")) return false;
 
-    /* lap crossings: the end of lap g is the start of lap g+1 */
+    /* lap crossings first: the end of lap g is the start of lap g+1. They and the start go into ev[]
+       before the position feed, so a full buffer can only drop the less essential events */
     G->via = 0;
     int vincitore = -1;
     for (uint8_t i = 0; i < G->nPil; ++i) {
@@ -454,9 +460,18 @@ static bool caricaGara(uint8_t idx)
     aggiungiEv(G->via, EV_VIA, -1, 0, 0);
     G->inizio = G->via - PRIMA_VIA_MS;
     G->fine += DOPO_FINE_MS;
+
+    if (!richiesta("position", gr.sessione, { "date", "driver_number", "position" }, suPosizione, "positions")) return false;
+    if (!richiesta("stints", gr.sessione, { "driver_number", "lap_start", "lap_end", "compound", "tyre_age_at_start" },
+                   suStint, "tyres")) return false;
+    if (!richiesta("pit", gr.sessione, { "date", "driver_number", "pit_duration" }, suPit, "pit stops")) return false;
+    if (!richiesta("race_control", gr.sessione, { "date", "lap_number", "category", "flag", "scope", "message" },
+                   suDirezione, "race control")) return false;
+
     qsort(G->ev, G->nEv, sizeof(Ev), confronta);
     Serial.printf("[REPLAY] %s: %u drivers, %u laps, %d events, %d messages, winner %s\n", gr.nome, G->nPil,
                   G->giriTot, G->nEv, G->nRc, vincitore >= 0 ? G->pil[vincitore].tla : "?");
+    if (s_evPersi > 0) Serial.printf("[REPLAY] event buffer full: %d events dropped\n", s_evPersi);
 
     /* map: own outline from OpenF1 (falls back to "not available") */
     int maxIdx = -1;
@@ -479,8 +494,9 @@ static bool caricaGara(uint8_t idx)
 static void ordina(F1Live &L)
 {
     for (uint8_t i = 1; i < L.n; ++i) {
+        const uint8_t kx = L.p[i].pos == 0 ? 255 : L.p[i].pos;
+        if ((L.p[i - 1].pos == 0 ? 255 : L.p[i - 1].pos) <= kx) continue;   /* already in place */
         F1LivePilota x = L.p[i];
-        const uint8_t kx = x.pos == 0 ? 255 : x.pos;
         int j = i - 1;
         while (j >= 0 && (L.p[j].pos == 0 ? 255 : L.p[j].pos) > kx) { L.p[j + 1] = L.p[j]; --j; }
         L.p[j + 1] = x;
@@ -646,11 +662,13 @@ static void applica(const Ev &e, bool silenzioso)
     }
 }
 
-/* stopped cars: no crossing for much longer than a lap, outside red flags */
-static void ritiri()
+/* stopped cars: no crossing for much longer than a lap, outside red flags.
+ * Returns true if at least one car was just marked as retired. */
+static bool ritiri()
 {
     F1Live &L = *s_L;
-    if (strcmp(L.stato, "Inactive") == 0 || L.pista == 5) return;
+    if (strcmp(L.stato, "Inactive") == 0 || L.pista == 5) return false;
+    bool cambiato = false;
     int64_t giroRif = 0;
     for (uint8_t i = 0; i < L.n; ++i) if (L.p[i].pos == 1) giroRif = (int64_t)L.p[i].giroMs * L.velocita;
     if (giroRif < 60000) giroRif = 100000;
@@ -663,8 +681,10 @@ static void ritiri()
         if (s_t - ultimo > giroRif * 5 / 2 + 30000) {
             p->ritirato = true;
             p->inPit = false;
+            cambiato = true;
         }
     }
+    return cambiato;
 }
 
 static void vaiA(const GaraReplay &gr, int64_t t)
@@ -677,14 +697,16 @@ static void vaiA(const GaraReplay &gr, int64_t t)
     s_msRif = millis();
 }
 
-static void pubblica()
+/* copies the replay state to the UI; false if the lock was not obtained */
+static bool pubblica()
 {
-    if (!dataLock(500)) return;
+    if (!dataLock(500)) return false;
     const uint32_t v = g_replay->versione;
     memcpy(g_replay, s_L, sizeof(F1Live));
     g_replay->versione = v + 1;
     g_replay->aggMs = millis();
     dataUnlock();
+    return true;
 }
 
 static void pubblicaMessaggio(const GaraReplay *gr, const char *msg)
@@ -733,6 +755,7 @@ void replayTask(void *arg)
     bool     sospeso = false;
     uint32_t liveFinitoMs = 0;
     uint8_t  velocita = s_velocita;
+    bool     daPubblicare = false;   /* s_L changed since the last successful pubblica() */
 
     while (true) {
         /* ---- requests ---- */
@@ -799,7 +822,7 @@ void replayTask(void *arg)
             s_finito = false;
             vaiA(gr, G->inizio);
             stato(REPLAY_IN_CORSO, "%s: %u laps", gr.nome, G->giriTot);
-            pubblica();
+            daPubblicare = true;         /* published below, in this same pass */
         }
 
         /* ---- controls ---- */
@@ -818,11 +841,13 @@ void replayTask(void *arg)
                 if (g >= 1 && g <= MAX_GIRI && G->durata[idx][g]) p.giroMs = G->durata[idx][g] / velocita;
                 if (s_passaggio[idx]) p.passaggioMs = (millis() - (uint32_t)((s_t - s_passaggio[idx]) / velocita)) | 1;
             }
+            daPubblicare = true;
         }
         if (s_richiestaDaCapo) {
             s_richiestaDaCapo = false;
             vaiA(gr, G->inizio);
             s_finito = false;
+            daPubblicare = true;
         }
         if (s_richiestaFinale) {
             s_richiestaFinale = false;
@@ -834,19 +859,21 @@ void replayTask(void *arg)
             }
             vaiA(gr, t);
             s_finito = false;
+            daPubblicare = true;
         }
 
         /* ---- clock and events ---- */
         s_t = s_tRif + (int64_t)(millis() - s_msRif) * velocita;
-        bool cambiato = false;
         while (s_prossimo < G->nEv && G->ev[s_prossimo].t <= s_t) {
             applica(G->ev[s_prossimo++], false);
-            cambiato = true;
+            daPubblicare = true;
         }
         static uint32_t ultimoRitiri = 0;
-        if (millis() - ultimoRitiri > 1000) { ritiri(); ultimoRitiri = millis(); cambiato = true; }
-        /* the overtaking arrows expire by themselves: the UI handles that */
-        if (cambiato) pubblica();
+        if (millis() - ultimoRitiri > 1000) { if (ritiri()) daPubblicare = true; ultimoRitiri = millis(); }
+        /* publish only when something changed; the overtaking arrows and the
+         * map positions move with time by themselves: the UI handles that.
+         * A failed publish (lock busy) stays pending and is retried next pass. */
+        if (daPubblicare && pubblica()) daPubblicare = false;
 
         if (s_t >= G->fine) {
             if (!s_finito) {
@@ -856,6 +883,7 @@ void replayTask(void *arg)
             } else if (millis() - s_fineMs >= PAUSA_FINE_MS) {
                 s_finito = false;
                 vaiA(gr, G->inizio);         /* loop: start again */
+                daPubblicare = true;         /* published in the next pass */
             }
         } else {
             aggiornaStato(gara, REPLAY_IN_CORSO, false);
